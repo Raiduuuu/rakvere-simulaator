@@ -1,0 +1,49 @@
+#!/bin/bash
+# Headless Blender: torustiku väljund + hero-meshid -> .blend, fassaadide küpsetus, AC FBX.
+#
+# Sisend gs://<bucket>/input/<nimi>/ :
+#   out/          python -m rakvere all väljund (dtm_local.obj, lod2_hooned_local.obj, teelint_local.obj ...)
+#   hero/         (valikuline) oma meshid: obj/ply/fbx/glb, juba origin.json raamis
+#   scene.blend   (valikuline) alusstseen, nt käsitsi joondatud hero-objektidega
+# --hero tarvas pikk1  -> lisaks output/tarvas/mesh/*_2dgs.ply jne fotogrammeetria tulemustest
+#
+# Väljund gs://<bucket>/output/<nimi>/ :
+#   rakvere.blend, textures/*.png, ac/*.fbx (+ ac/kontroll.txt)
+set -euo pipefail
+. "$(dirname "$0")/../lib.sh"
+P() { jq_get "$RK_JOB_JSON" "params.$1" "$2"; }
+HERO=$(P hero ""); STEPS=$(P steps build,bake,export); RES=$(P bake_res 4096)
+CAGE=$(P cage 0.5); EXPORT=$(P export Rada,Fassaadid,Hero)
+
+BL=$RK_SW/blender/blender
+HB=$RK_ROOT/repo/blender/headless
+gs_exists "input/$RK_DATA" && gs_down "input/$RK_DATA" "$RK_IN"
+for h in $HERO; do
+  log "hero $h <- output/$h/mesh"
+  gs_down "output/$h/mesh" "$RK_IN/hero/$h"
+  # täismesh on küpsetuse allikas; lihtsustatud koopia läheb ka stseeni
+done
+OUTDIR=$RK_IN/out
+[ -d "$OUTDIR" ] || OUTDIR=$RK_IN
+BLEND=$RK_OUT/rakvere.blend
+BASE=()
+[ -f "$RK_IN/scene.blend" ] && BASE=("$RK_IN/scene.blend")
+
+if [[ $STEPS == *build* ]]; then
+  log "Blender: stseen"
+  "$BL" -b "${BASE[@]}" --python-exit-code 1 -P "$HB/build_scene.py" -- \
+    --out "$OUTDIR" --hero "$RK_IN/hero" --save "$BLEND"
+else
+  cp "${BASE[0]:?build sammu pole, aga scene.blend puudub}" "$BLEND"
+fi
+if [[ $STEPS == *bake* ]]; then
+  log "Blender: fassaadide küpsetus ($RES px, kiir $CAGE m)"
+  "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/bake_facades.py" -- \
+    --res "$RES" --cage "$CAGE" --textures "$RK_OUT/textures" --save "$BLEND"
+fi
+if [[ $STEPS == *export* ]]; then
+  log "Blender: AC eksport ($EXPORT)"
+  "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/export_ac.py" -- \
+    --collections "$EXPORT" --out "$RK_OUT/ac"
+fi
+rm -f "$RK_OUT"/*.blend1

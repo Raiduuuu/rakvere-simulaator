@@ -6,3 +6,5 @@ raw/*
 !raw/README.md
 out/
 *.blend1
+cloud/config.local.json
+cloud_out/

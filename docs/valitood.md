@@ -68,5 +68,6 @@ Kaks püüdmisrežiimi:
 
 * Paki 150–200 m järjestikuste majade fassaadid ühele 4K atlasele; lõpus `.dds`
   (BC1 ilma alfata, BC3 alfaga).
-* 2DGS/SuGaR vajab NVIDIA CUDA GPU-d (≥ 12 GB VRAM). Vajadusel pilve-GPU
-  (RunPod, Vast.ai) paariks tunniks.
+* 2DGS/SuGaR vajab NVIDIA CUDA GPU-d (≥ 12 GB VRAM). Selleks on Google Cloudi
+  spot-GPU torustik: COLMAP + 2DGS ja Blenderi küpsetus ühe käsuga, vt
+  [pilv_gpu.md](pilv_gpu.md).

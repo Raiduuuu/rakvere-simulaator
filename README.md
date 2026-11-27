@@ -106,11 +106,31 @@ Skript tühjendab ainult oma kollektsioonid `MaRu` ja `Rada`, muu stseen jääb 
   ütleb need kohad välja (`s = … m`) ja need õmmeldakse Blenderis käsitsi.
 * Laiused `config/route.json` failis on esialgsed hinnangud: mõõda ortofotolt üle.
 
+## Pilve-GPU (fotogrammeetria, 2DGS, Blender)
+
+`cloud/gpu.py` käivitab Google Cloudis spot-GPU masina (L4/T4), teeb töö ära ja kustutab
+masina ise. Juhend, kulud, GPU kvoodi taotlemine ja eelarve hoiatus:
+[docs/pilv_gpu.md](docs/pilv_gpu.md).
+
+```bash
+python cloud/gpu.py setup                                   # ühekordne
+python cloud/gpu.py upload D:/valitood/tarvas tarvas
+python cloud/gpu.py run photogrammetry tarvas               # COLMAP + 2DGS -> mesh
+python cloud/gpu.py upload out scene1/out
+python cloud/gpu.py run blender scene1 --hero tarvas        # .blend, fassaadide küpsetus, AC FBX
+python cloud/gpu.py download scene1
+```
+
+Headless Blenderi skriptid (`blender/headless/`) töötavad ka kohalikus Blenderis.
+
 ## Testid
 
 ```bash
 pytest
 ```
+
+`tests/test_blender_headless.py` jookseb ainult siis, kui `bpy` on paigaldatud
+(`pip install bpy==4.5.*`, Python 3.11), muidu jäetakse vahele.
 
 Testid kasutavad päris OSM trassi ja sünteetilisi MaRu-laadseid andmeid
 (DTM lehed, LAZ lehed koos teljevahetusega, CityGML, Y-up OBJ, 16-bit orto).
