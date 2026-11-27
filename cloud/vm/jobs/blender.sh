@@ -8,12 +8,13 @@
 # --hero tarvas pikk1  -> lisaks output/tarvas/mesh/*_2dgs.ply jne fotogrammeetria tulemustest
 #
 # Väljund gs://<bucket>/output/<nimi>/ :
-#   rakvere.blend, textures/*.png, ac/*.fbx (+ ac/kontroll.txt)
+#   rakvere.blend, textures/*.png, ac/*.fbx (+ ac/kontroll.txt), eelvaated/*.png
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 P() { jq_get "$RK_JOB_JSON" "params.$1" "$2"; }
-HERO=$(P hero ""); STEPS=$(P steps build,bake,export); RES=$(P bake_res 4096)
+HERO=$(P hero ""); STEPS=$(P steps build,bake,export,render); RES=$(P bake_res 4096)
 CAGE=$(P cage 0.5); EXPORT=$(P export Rada,Fassaadid,Hero)
+PRES=$(P preview_res 1920x1080); PSAMP=$(P preview_samples 96)
 
 BL=$RK_SW/blender/blender
 HB=$RK_ROOT/repo/blender/headless
@@ -45,5 +46,16 @@ if [[ $STEPS == *export* ]]; then
   log "Blender: AC eksport ($EXPORT)"
   "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/export_ac.py" -- \
     --collections "$EXPORT" --out "$RK_OUT/ac"
+fi
+if [[ $STEPS == *render* ]]; then
+  ROUTE=$OUTDIR/route_centerline_3301.geojson
+  if [ -f "$ROUTE" ]; then
+    log "Blender: eelvaated ($PRES, $PSAMP samplit)"
+    "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/render_preview.py" -- \
+      --out "$RK_OUT/eelvaated" --route "$ROUTE" --origin "$RK_ROOT/repo/origin.json" \
+      --res "$PRES" --samples "$PSAMP"
+  else
+    log "eelvaated vahele: $ROUTE puudub"
+  fi
 fi
 rm -f "$RK_OUT"/*.blend1

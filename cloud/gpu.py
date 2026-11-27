@@ -381,6 +381,7 @@ def cmd_run(cfg: Config, r: Runner, a) -> None:
                   "mesh_res": a.mesh_res}
     elif a.job == "blender":
         params = {"hero": [data_name(h) for h in (a.hero or [])], "steps": a.steps, "bake_res": a.bake_res,
+                  "preview_res": a.preview_res, "preview_samples": a.preview_samples,
                   "cage": a.cage, "export": a.export}
     elif a.job == "shell":
         if not a.command:
@@ -528,7 +529,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--mesh-res", type=int, default=1024)
     g = p.add_argument_group("blender")
     g.add_argument("--hero", nargs="*", help="fotogrammeetria tulemused (nimed), mida küpsetada")
-    g.add_argument("--steps", default="build,bake,export")
+    g.add_argument("--steps", default="build,bake,export,render",
+                   help="build, bake, export, render (eelvaatepildid)")
+    g.add_argument("--preview-res", default="1920x1080")
+    g.add_argument("--preview-samples", type=int, default=96)
     g.add_argument("--bake-res", type=int, default=4096)
     g.add_argument("--cage", type=float, default=0.5, help="küpsetuse kiirte ulatus seinast (m)")
     g.add_argument("--export", default="Rada,Fassaadid,Hero", help="AC FBX-i kollektsioonid")
