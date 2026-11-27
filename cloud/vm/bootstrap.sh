@@ -17,7 +17,7 @@ apt_base() {
   log "apt paketid"
   export DEBIAN_FRONTEND=noninteractive
   apt-get -qq update
-  apt-get -qq install -y zstd ffmpeg git rsync build-essential \
+  apt-get -qq install -y zstd ffmpeg git rsync build-essential python3-venv python3-dev \
     libxrender1 libxi6 libxkbcommon0 libsm6 libgl1 libxxf86vm1 libxfixes3 libegl1 >/dev/null
   touch "$RK_SW/.apt"
 }

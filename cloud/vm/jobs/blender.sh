@@ -2,6 +2,7 @@
 # Headless Blender: torustiku väljund + hero-meshid -> .blend, fassaadide küpsetus, AC FBX.
 #
 # Sisend gs://<bucket>/input/<nimi>/ :
+#   raw/          (valikuline) MaRu toorlehed (dtm/ orto/ lidar/ lod2/) -> masin jooksutab ise `python -m rakvere all`
 #   out/          python -m rakvere all väljund (dtm_local.obj, lod2_hooned_local.obj, teelint_local.obj ...)
 #   hero/         (valikuline) oma meshid: obj/ply/fbx/glb, juba origin.json raamis
 #   scene.blend   (valikuline) alusstseen, nt käsitsi joondatud hero-objektidega
@@ -25,6 +26,18 @@ for h in $HERO; do
   # täismesh on küpsetuse allikas; lihtsustatud koopia läheb ka stseeni
 done
 OUTDIR=$RK_IN/out
+if [ ! -d "$OUTDIR" ] && [ -d "$RK_IN/raw" ]; then
+  log "andmetorustik: raw/ -> out/ (python -m rakvere all)"
+  PY=$RK_WORK/pyenv
+  /usr/bin/python3 -m venv "$PY"
+  "$PY/bin/pip" install -q --upgrade pip
+  "$PY/bin/pip" install -q -r "$RK_ROOT/repo/requirements.txt"
+  ln -sfn "$RK_IN/raw" "$RK_ROOT/repo/raw"
+  ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere all )
+  OUTDIR=$RK_ROOT/repo/out
+  # torustiku väljund ka tulemusse (järgmine kord saab kasutada input/<nimi>/out/)
+  mkdir -p "$RK_OUT/out" && cp -r "$OUTDIR"/. "$RK_OUT/out/"
+fi
 [ -d "$OUTDIR" ] || OUTDIR=$RK_IN
 BLEND=$RK_OUT/rakvere.blend
 BASE=()
