@@ -35,7 +35,20 @@ if [ $status = 0 ]; then
 else
   echo "viga $status $(date -Is), $MIN min" > "$RK_OUT/_VIGA"
 fi
-gs_up "$RK_OUT" "output/$DATA" || log "HOIATUS: tulemuse üleslaadimine ebaõnnestus"
+uploaded=0
+for i in 1 2 3 4 5; do
+  if gs_up "$RK_OUT" "output/$DATA" && gs_exists "output/$DATA/job.json"; then uploaded=1; break; fi
+  log "tulemuse üleslaadimine ebaõnnestus (katse $i), proovin uuesti"; sleep $((i * 30))
+done
+if [ $uploaded = 0 ]; then
+  # Ainus koopia on selle masina kettal: ära kustuta. Valvur ei puutu masinat (hold),
+  # max-run-duration kustutab selle siiski hiljemalt ettenähtud ajal.
+  touch /run/rakvere/hold
+  rm -f /run/rakvere/busy
+  log "===== VIGA: tulemust ei saanud bucketisse. Masin jääb alles: python cloud/gpu.py ssh $DATA,"
+  log "      tulemus on kaustas $RK_OUT. Masin kustub hiljemalt max_run_hours lõpus. ====="
+  exit 1
+fi
 touch "$RK_ROOT/job.done"
 rm -f /run/rakvere/busy
 date +%s > /run/rakvere/last_active

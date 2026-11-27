@@ -121,6 +121,10 @@ rm -rf "$W/dense"
 "$COLMAP" image_undistorter --image_path "$IMG" --input_path "$C/sparse/0" --output_path "$W/dense" \
   --output_type COLMAP --max_image_size 2400
 mkdir -p "$W/dense/sparse/0" && mv "$W/dense/sparse/"*.bin "$W/dense/sparse/0/"
+# 2DGS loeb pildi kui images/<basename>: alamkaustad (video, 360° vaated) -> lamedad nimed, mudel TXT kujule
+"$COLMAP" model_converter --input_path "$W/dense/sparse/0" --output_path "$W/dense/sparse/0" --output_type TXT
+rm -f "$W/dense/sparse/0/"*.bin
+"$PY" "$VMDIR/tools/flatten_colmap.py" "$W/dense"
 
 # --- 3. 2DGS -------------------------------------------------------------------------
 if [ "$MODE" = unbounded ]; then DR=0; UNB=--unbounded; else DR=1; UNB=""; fi

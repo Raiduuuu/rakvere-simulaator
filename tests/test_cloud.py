@@ -110,3 +110,27 @@ def test_georef_tool(tmp_path):
     assert name == "a/x.jpg"
     assert abs(float(x)) < 30 and abs(float(y)) < 30  # viitepunkt on nullpunkti lähedal
     assert float(z) == pytest.approx(5.0)
+
+
+def test_flatten_colmap_for_2dgs(tmp_path):
+    sys.path.insert(0, str(ROOT / "cloud" / "vm" / "tools"))
+    import flatten_colmap
+
+    dense = tmp_path / "dense"
+    (dense / "sparse" / "0").mkdir(parents=True)
+    for d in ("video_vasak", "video_parem"):
+        (dense / "images" / d).mkdir(parents=True)
+        (dense / "images" / d / "f_00001.jpg").write_bytes(b"x")
+    (dense / "images" / "top.jpg").write_bytes(b"x")
+    (dense / "sparse" / "0" / "images.txt").write_text(
+        "# Image list\n# header\n"
+        "1 1 0 0 0 0 0 0 1 video_vasak/f_00001.jpg\n10 20 3\n"
+        "2 1 0 0 0 0 0 0 2 video_parem/f_00001.jpg\n\n"
+        "3 1 0 0 0 0 0 0 3 top.jpg\n1 2 -1\n"
+    )
+    flatten_colmap.main([str(dense)])
+    txt = (dense / "sparse" / "0" / "images.txt").read_text()
+    assert "video_vasak__f_00001.jpg" in txt and "video_parem__f_00001.jpg" in txt and " top.jpg" in txt
+    assert "10 20 3" in txt and "1 2 -1" in txt
+    assert sorted(p.name for p in (dense / "images").iterdir()) == [
+        "top.jpg", "video_parem__f_00001.jpg", "video_vasak__f_00001.jpg"]

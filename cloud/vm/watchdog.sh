@@ -8,6 +8,7 @@ now=$(date +%s)
 [ -f "$STAMP" ] || echo "$now" > "$STAMP"
 
 active=""
+[ -f /run/rakvere/hold ] && exit 0   # tulemuse üleslaadimine ebaõnnestus: ära kustuta
 [ -f /run/rakvere/busy ] && active="töö"
 if [ -z "$active" ] && [ "$(who | wc -l)" -gt 0 ]; then active="ssh"; fi
 if [ -z "$active" ] && ss -Htn state established '( sport = :22 )' 2>/dev/null | grep -q .; then active="ssh"; fi
