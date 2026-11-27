@@ -86,7 +86,7 @@ copy cloud\config.example.json cloud\config.local.json
 | `disk_gb` | 150 | masina ketas |
 | `max_run_hours` | 6 | kõva ülempiir ühe masina elueale |
 | `idle_minutes` | 20 | jõudeolek enne kustutamist |
-| `image` | tühi | tühi = uusim Deep Learning VM (CUDA 12, Ubuntu 22.04) |
+| `image` | tühi | tühi = uusim Deep Learning VM perekonnast `image_families` (vaikimisi common-cu129-ubuntu-2204-nvidia-580, CUDA 12.9, Ubuntu 22.04) |
 | `blender_series` | `4.5` | Blenderi LTS seeria (avaneb ka uuemas Blenderis) |
 
 ## 2. API-d, bucket, teenusekonto

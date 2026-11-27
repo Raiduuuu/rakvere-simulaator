@@ -134,3 +134,35 @@ def test_flatten_colmap_for_2dgs(tmp_path):
     assert "10 20 3" in txt and "1 2 -1" in txt
     assert sorted(p.name for p in (dense / "images").iterdir()) == [
         "top.jpg", "video_parem__f_00001.jpg", "video_vasak__f_00001.jpg"]
+
+
+class _FakeRunner:
+    """Vastab describe-from-family päringutele etteantud sõnastikust."""
+
+    def __init__(self, images):
+        self.images, self.dry, self.calls = images, False, []
+
+    def run(self, args, check=True, capture=False, mutating=True):
+        self.calls.append(args)
+        fam = args[args.index("describe-from-family") + 1]
+        if fam in self.images:
+            return subprocess.CompletedProcess(args, 0, self.images[fam] + "\n", "")
+        return subprocess.CompletedProcess(args, 1, "", f"ERROR: family {fam} not found\n")
+
+
+def test_resolve_image_falls_back_through_families(cfg):
+    r = _FakeRunner({"common-cu128-ubuntu-2204-nvidia-570": "common-cu128-ubuntu-2204-nvidia-570-v20261101"})
+    assert gpu.resolve_image(cfg, r) == "common-cu128-ubuntu-2204-nvidia-570-v20261101"
+    assert [c[3] for c in r.calls] == cfg["image_families"][:2]
+    assert all("--project=deeplearning-platform-release" in c for c in r.calls)
+
+
+def test_resolve_image_reports_tried_families(cfg):
+    with pytest.raises(SystemExit) as e:
+        gpu.resolve_image(cfg, _FakeRunner({}))
+    assert "common-cu129-ubuntu-2204-nvidia-580: ERROR: family" in str(e.value)
+
+
+def test_resolve_image_explicit_override(cfg):
+    cfg["image"] = "minu-image"
+    assert gpu.resolve_image(cfg, _FakeRunner({})) == "minu-image"

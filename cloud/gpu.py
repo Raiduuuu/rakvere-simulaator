@@ -68,7 +68,13 @@ DEFAULTS = {
     "idle_minutes": 20,
     "image": "",
     "image_project": "deeplearning-platform-release",
-    "image_filter": "family~^common-cu12 AND family~ubuntu-2204 AND -family~arm",
+    # Deep Learning VM perekonnad eelistuse järjekorras (CUDA 12, Ubuntu 22.04, NVIDIA draiver sees).
+    # Nimed: https://cloud.google.com/deep-learning-vm/docs/images
+    "image_families": [
+        "common-cu129-ubuntu-2204-nvidia-580",
+        "common-cu128-ubuntu-2204-nvidia-570",
+        "common-cu129-ubuntu-2404-nvidia-580",
+    ],
     "blender_series": "4.5",
     "service_account": "rakvere-gpu",
 }
@@ -195,17 +201,28 @@ def build_code_tarball() -> bytes:
 def resolve_image(cfg: Config, r: Runner) -> str:
     if cfg["image"]:
         return cfg["image"]
-    res = r.run(
-        ["compute", "images", "list", f"--project={cfg['image_project']}", "--no-standard-images",
-         f"--filter={cfg['image_filter']}", "--sort-by=~creationTimestamp", "--limit=1", "--format=value(name)"],
-        capture=True, check=False, mutating=False,
+    families = cfg["image_families"]
+    if isinstance(families, str):
+        families = [families]
+    errors = []
+    for fam in families:
+        res = r.run(
+            ["compute", "images", "describe-from-family", fam, f"--project={cfg['image_project']}",
+             "--format=value(name)"],
+            capture=True, check=False, mutating=False,
+        )
+        name = (res.stdout or "").strip().splitlines()
+        if res.returncode == 0 and name:
+            return name[0]
+        last = (res.stderr or "").strip().splitlines()
+        errors.append(f"  {fam}: {last[-1] if last else 'tühi vastus'}")
+    if r.dry:
+        return f"<uusim-{families[0]}>"
+    raise SystemExit(
+        "Ei leidnud sobivat Deep Learning VM image't. Proovitud perekonnad:\n" + "\n".join(errors)
+        + "\nPane 'image' või 'image_families' config.local.json faili käsitsi "
+        "(vt gcloud compute images list --project deeplearning-platform-release --no-standard-images)."
     )
-    name = (res.stdout or "").strip().splitlines()
-    if not name:
-        if r.dry:
-            return "<uusim-dlvm-common-cu12-image>"
-        raise SystemExit("Ei leidnud sobivat Deep Learning VM image't. Pane 'image' config.local.json faili käsitsi.")
-    return name[0]
 
 
 def create_args(cfg: Config, name: str, zone: str, image: str, job: dict, startup: Path, job_file: Path) -> list[str]:
