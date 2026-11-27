@@ -9,12 +9,12 @@
 # --hero tarvas pikk1  -> lisaks output/tarvas/mesh/*_2dgs.ply jne fotogrammeetria tulemustest
 #
 # Väljund gs://<bucket>/output/<nimi>/ :
-#   rakvere.blend, textures/*.png, ac/*.fbx (+ ac/kontroll.txt), eelvaated/*.png
+#   rakvere.blend, textures/*.png, ac/*.fbx (+ ac/kontroll.txt, ac/data/surfaces.ini), eelvaated/*.png
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 P() { jq_get "$RK_JOB_JSON" "params.$1" "$2"; }
-HERO=$(P hero ""); STEPS=$(P steps build,bake,export,render); RES=$(P bake_res 4096)
-CAGE=$(P cage 0.5); EXPORT=$(P export Rada,Fassaadid,Hero)
+HERO=$(P hero ""); STEPS=$(P steps build,track,bake,export,render); RES=$(P bake_res 4096)
+CAGE=$(P cage 0.5); EXPORT=$(P export Rada,MaRu,Fassaadid,Hero,AC)
 PRES=$(P preview_res 1920x1080); PSAMP=$(P preview_samples 96)
 
 BL=$RK_SW/blender/blender
@@ -54,6 +54,11 @@ if [[ $STEPS == *build* ]]; then
     --out "$OUTDIR" --hero "$RK_IN/hero" --save "$BLEND"
 else
   cp "${BASE[0]:?build sammu pole, aga scene.blend puudub}" "$BLEND"
+fi
+if [[ $STEPS == *track* ]]; then
+  log "Blender: rada (teepinnad, maastik tee alla, AC objektid)"
+  "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/track_ac.py" -- \
+    --out "$OUTDIR" --textures "$RK_OUT/textures" --save "$BLEND"
 fi
 if [[ $STEPS == *bake* ]]; then
   log "Blender: fassaadide küpsetus ($RES px, kiir $CAGE m)"

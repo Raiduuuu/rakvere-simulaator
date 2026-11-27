@@ -529,13 +529,13 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--mesh-res", type=int, default=1024)
     g = p.add_argument_group("blender")
     g.add_argument("--hero", nargs="*", help="fotogrammeetria tulemused (nimed), mida küpsetada")
-    g.add_argument("--steps", default="build,bake,export,render",
-                   help="build, bake, export, render (eelvaatepildid)")
+    g.add_argument("--steps", default="build,track,bake,export,render",
+                   help="build, track (teepinnad, maastik, AC objektid), bake, export, render (eelvaatepildid)")
     g.add_argument("--preview-res", default="1920x1080")
     g.add_argument("--preview-samples", type=int, default=96)
     g.add_argument("--bake-res", type=int, default=4096)
     g.add_argument("--cage", type=float, default=0.5, help="küpsetuse kiirte ulatus seinast (m)")
-    g.add_argument("--export", default="Rada,Fassaadid,Hero", help="AC FBX-i kollektsioonid")
+    g.add_argument("--export", default="Rada,MaRu,Fassaadid,Hero,AC", help="AC FBX-i kollektsioonid")
     g = p.add_argument_group("shell")
     g.add_argument("--command", help="suvaline käsk masinas (andmed: $RK_IN, tulemus: $RK_OUT)")
 

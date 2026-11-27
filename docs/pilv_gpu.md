@@ -177,7 +177,14 @@ python cloud/gpu.py run blender scene1 --hero tarvas pikk1
 python cloud/gpu.py download scene1
 ```
 
-Masinas: `build_scene.py` → `bake_facades.py` → `export_ac.py` (kaustas `blender/headless/`).
+Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac.py` → `render_preview.py`
+(kaustas `blender/headless/`).
+
+* **track**: teelindile tekstuurid (asfalt, graniitsillutis, äärekivi, kõnnitee; diffuse + normal,
+  korduvad 4 m järel nagu teelindi UV), DTM surutakse tee alla (−0,25 m, servast 3 m üleminek) ja
+  nimetatakse `1GRASS_maastik`, kollektsiooni **AC** tulevad `AC_START_0`, `AC_PIT_0`,
+  `AC_HOTLAP_START_0`, `AC_TIME_0_L/R` (keskjoone algusest, Y-telg sõidusuunas).
+  Ilma hero-objektideta jääb bake lihtsalt vahele.
 
 * `--hero` võtab fotogrammeetria tulemused: `*_2dgs.ply` läheb kollektsiooni **HeroHigh**
   (küpsetuse allikas, ei ekspordita), `*_25k.ply` kollektsiooni **Hero**.
@@ -186,7 +193,8 @@ Masinas: `build_scene.py` → `bake_facades.py` → `export_ac.py` (kaustas `ble
   `KATUS_<nimi>`. Algsed LOD2 hooned peidetakse. EMIT režiim: valgus ei küpseta sisse.
   Kohad, kuhu fotodelt infot pole (hoovid), saavad neutraalse halli.
 * Valikud: `--bake-res 4096`, `--cage 0.5` (kiire ulatus seinast, m; suurenda, kui joondus on ebatäpne),
-  `--steps build,bake,export`, `--export Rada,Fassaadid,Hero`.
+  `--steps build,track,bake,export,render`, `--export Rada,MaRu,Fassaadid,Hero,AC`.
+* Eksport tükeldab liiga suured meshid (DTM) 100 m ruutudeks (`--tile`) ja paneb `ac/data/surfaces.ini` kõrvale.
 * `ac/kontroll.txt` märgib AC probleemid: mesh > 65 535 tipu, valesti nimetatud sõidetavad pinnad, puuduv materjal.
 
 **Käsitsi joondatud stseen.** Kui hero-objekt vajab peenjoondust, tee see oma Blenderis,
@@ -194,7 +202,7 @@ salvesta `scene.blend` ja pane see sisendisse:
 
 ```powershell
 python cloud/gpu.py upload C:\rakvere\pilve scene1   # sisaldab out\ ja scene.blend
-python cloud/gpu.py run blender scene1 --steps build,bake,export
+python cloud/gpu.py run blender scene1 --steps build,track,bake,export
 ```
 
 Sama nimega objektid jäävad `scene.blend`-ist alles (ei imporditud üle).

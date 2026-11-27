@@ -67,3 +67,72 @@ def test_build_bake_export(tmp_path):
     assert (res / "ac" / "rakvere.fbx").stat().st_size > 1000
     assert (res / "ac" / "Fassaadid.fbx").exists()
     assert "Fassaadid" in (res / "ac" / "kontroll.txt").read_text(encoding="utf-8")
+
+
+def _track_fixture(d: Path) -> Path:
+    """DTM 1 m võrk (> 65 535 tipu), sirge 7 m tee x-telje suunas 0,3 m maapinnast allpool, keskjoon."""
+    out = d / "out"
+    out.mkdir(parents=True)
+    n = 262
+    with open(out / "dtm_local.obj", "w") as f:
+        f.write("o MaRu_DTM\n")
+        for j in range(n):
+            for i in range(n):
+                f.write(f"v {i - 131} {j - 131} 1.0\n")
+        for j in range(n):
+            for i in range(n):
+                f.write(f"vt {i / (n - 1)} {j / (n - 1)}\n")
+        for j in range(n - 1):
+            for i in range(n - 1):
+                a = j * n + i + 1
+                f.write(f"f {a}/{a} {a + 1}/{a + 1} {a + n + 1}/{a + n + 1} {a + n}/{a + n}\n")
+    (out / "teelint_local.mtl").write_text("newmtl asfalt\nKd 0.5 0.5 0.5\n")
+    (out / "teelint_local.obj").write_text(
+        "mtllib teelint_local.mtl\no 1ROAD_000\nusemtl asfalt\n"
+        "v -100 -3.5 0.7\nv 100 -3.5 0.7\nv 100 3.5 0.7\nv -100 3.5 0.7\n"
+        "vt 0 0\nvt 50 0\nvt 50 2\nvt 0 2\nf 1/1 2/2 3/3 4/4\n")
+    with open(out / "teelint_keskjoon.csv", "w") as f:
+        f.write("s_m,x,y,z_raw,z,grade_pct,width_m,surface,street\n")
+        for k in range(201):
+            f.write(f"{k},{k - 100},0,0.7,0.7,0,7,ASPHALT,Test\n")
+    return out
+
+
+def test_track_export_split(tmp_path):
+    import build_scene
+    import export_ac
+    import track_ac
+
+    out = _track_fixture(tmp_path)
+    res = tmp_path / "res"
+    blend = res / "rakvere.blend"
+    bpy.ops.wm.read_homefile(use_empty=True)
+    build_scene.main(["--out", str(out), "--save", str(blend)])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    track_ac.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend), "--tex-res", "128"])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+
+    assert (res / "tex" / "rada_asfalt_diffuse.png").exists()
+    assert (res / "tex" / "rada_asfalt_normal.png").exists()
+    mat = bpy.data.materials["asfalt"]
+    assert any(nd.type == "TEX_IMAGE" for nd in mat.node_tree.nodes)
+
+    dtm = bpy.data.objects["1GRASS_maastik"]
+    z = {(round(v.co.x), round(v.co.y)): v.co.z for v in dtm.data.vertices}
+    assert abs(z[(0, 0)] - 0.45) < 1e-3          # tee all: 0,7 - 0,25
+    assert abs(z[(0, 4)] - 0.65) < 1e-3          # serva üleminek: 0,45 + 0,4 * 0,5
+    assert abs(z[(0, 20)] - 1.0) < 1e-6           # kaugel puutumata
+
+    start = bpy.data.objects["AC_START_0"]
+    assert abs(start.location.x + 100) < 1e-3 and start.matrix_world.col[1].x > 0.99  # Y sõidusuunas (+X)
+    for name in ("AC_PIT_0", "AC_HOTLAP_START_0", "AC_TIME_0_L", "AC_TIME_0_R"):
+        assert name in bpy.data.objects
+    assert bpy.data.objects["AC_TIME_0_L"].location.y > 3 > -3 > bpy.data.objects["AC_TIME_0_R"].location.y
+
+    n_obj = len(bpy.data.objects)
+    export_ac.main(["--out", str(res / "ac")])
+    assert len(bpy.data.objects) == n_obj  # ajutised tükid kustutatud
+    rep = (res / "ac" / "kontroll.txt").read_text(encoding="utf-8")
+    assert "LIIGA SUUR" not in rep and "PUUDUB" not in rep, rep
+    assert (res / "ac" / "data" / "surfaces.ini").exists()
+    assert (res / "ac" / "MaRu.fbx").stat().st_size > 100_000
