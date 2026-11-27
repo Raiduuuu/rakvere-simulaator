@@ -41,13 +41,15 @@ def merge_clip(paths: list[Path], bbox, out_path: Path, resolution: float | None
     try:
         res = (resolution, resolution) if resolution else None
         mosaic, transform = merge(srcs, bounds=bbox, res=res)
-        profile = srcs[0].profile.copy()
         nodata = srcs[0].nodata
     finally:
         for s in srcs:
             s.close()
-    profile.update(
+    # Puhas profiil: allika loomisvalikud (nt MaRu orto PHOTOMETRIC=YCBCR +
+    # JPEG pakkimine) ei sobi deflate väljundiga kokku.
+    profile = dict(
         driver="GTiff",
+        dtype=mosaic.dtype,
         height=mosaic.shape[1],
         width=mosaic.shape[2],
         count=mosaic.shape[0],
@@ -57,8 +59,8 @@ def merge_clip(paths: list[Path], bbox, out_path: Path, resolution: float | None
         tiled=True,
         nodata=nodata,
     )
-    profile.pop("blockxsize", None)
-    profile.pop("blockysize", None)
+    if mosaic.shape[0] == 3 and mosaic.dtype == np.uint8:
+        profile["photometric"] = "RGB"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(out_path, "w", **profile) as dst:
         dst.write(mosaic)

@@ -188,3 +188,20 @@ def _face_normals(V, F):
         nrm = np.cross(b - a, c - a)
         out.append(nrm / np.linalg.norm(nrm))
     return np.array(out)
+
+
+def test_ortho_merge_ycbcr_jpeg_source(tmp_path):
+    """MaRu madallennu orto on JPEG/YCbCr GeoTIFF; väljund peab siiski õnnestuma."""
+    paths = []
+    for i, left in enumerate((633000.0, 633100.0)):
+        p = tmp_path / f"o{i}.tif"
+        data = np.random.default_rng(i).integers(0, 255, (3, 256, 256)).astype(np.uint8)
+        with rasterio.open(p, "w", driver="GTiff", width=256, height=256, count=3, dtype="uint8",
+                           crs="EPSG:3301", transform=from_origin(left, 6581100, 100 / 256, 100 / 256),
+                           compress="JPEG", photometric="YCBCR", tiled=True) as d:
+            d.write(data)
+        paths.append(p)
+    out = rasters.merge_clip(paths, (633050, 6581020, 633150, 6581080), tmp_path / "m.tif")
+    with rasterio.open(out) as s:
+        assert s.count == 3 and s.dtypes[0] == "uint8"
+        assert abs(s.bounds.left - 633050) < 0.5 and abs(s.bounds.right - 633150) < 0.5
