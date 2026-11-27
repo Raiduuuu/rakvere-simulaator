@@ -1,0 +1,41 @@
+{
+  "name": "Rakvere MVP ring",
+  "closed": true,
+  "osm_file": "data/osm/route_ways.json",
+  "buffer_m": 150.0,
+  "z0_elevation": 80.0,
+  "origin_snap_m": 10.0,
+  "legs": [
+    {"way": 4077721,   "from": 20054575,  "to": 21370430,  "name": "Pikk",        "surface": "SETT",    "width_m": 5.0},
+    {"way": 26434561,  "from": 21370430,  "to": 599828448, "name": "Pikk",        "surface": "SETT",    "width_m": 5.0},
+    {"way": 47016695,  "from": 599828448, "to": 20054589,  "name": "Pikk",        "surface": "SETT",    "width_m": 5.0},
+    {"way": 26434560,  "from": 20054589,  "to": 29046518,  "name": "Pikk",        "surface": "SETT",    "width_m": 5.0},
+    {"way": 322189188, "from": 29046518,  "to": 29046511,  "name": "Tõusu",       "surface": "ASPHALT", "width_m": 6.0},
+    {"way": 4594390,   "from": 29046511,  "to": 342988505, "name": "Tõusu",       "surface": "ASPHALT", "width_m": 5.0},
+    {"way": 4077731,   "from": 342988505, "to": 20257648,  "name": "Vallikraavi", "surface": "ASPHALT", "width_m": 7.0},
+    {"way": 4077730,   "from": 20257648,  "to": 20257649,  "name": "Vallikraavi", "surface": "ASPHALT", "width_m": 4.5},
+    {"way": 4578135,   "from": 20257649,  "to": 20054577,  "name": "Kreutzwaldi", "surface": "ASPHALT", "width_m": 7.0},
+    {"way": 127078600, "from": 20054577,  "to": 33244666,  "name": "Tallinna",    "surface": "ASPHALT", "width_m": 7.0},
+    {"way": 689754365, "from": 33244666,  "to": 20054575,  "name": "Tallinna",    "surface": "ASPHALT", "width_m": 7.0}
+  ],
+  "ribbon": {
+    "station_m": 1.0,
+    "xy_smooth_window_m": 15.0,
+    "z_smooth_window_m": 41.0,
+    "z_smooth_polyorder": 2,
+    "width_smooth_window_m": 25.0,
+    "lateral_step_m": 1.0,
+    "crossfall": 0.025,
+    "kerb_height_m": 0.12,
+    "kerb_width_m": 0.3,
+    "sidewalk_width_m": 2.0,
+    "sidewalk_crossfall": 0.02,
+    "chunk_length_m": 100.0,
+    "uv_tile_m": 4.0
+  },
+  "_markused": [
+    "Laiused on esialgsed hinnangud. Mõõda need ortofotolt üle ja muuda siin.",
+    "Tõusu põhjapoolne lõik (way 4594390) on OSM-is ühesuunaline Vallikraavilt LÕUNA suunas. Selles sõidusuunas sõidame vastu. Rajal see füüsiliselt ei sega, aga reaalselt läbitav on ainult vastupidine suund (vt README).",
+    "Ring sulgub Pikk/Tallinna ristmikul. Tallinna tn lõik Lai tänavast Pikani (~230 m) ei ole ringi osa."
+  ]
+}

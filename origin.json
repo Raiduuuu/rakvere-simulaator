@@ -1,0 +1,12 @@
+{
+  "x0_easting": 633830.0,
+  "y0_northing": 6581070.0,
+  "z0_elevation": 80.0,
+  "crs": "EPSG:3301",
+  "axis_order": "ENU (+X Easting, +Y Northing, +Z EH2000)",
+  "note": "LUKUSTATUD. Ära muuda: kõik lokaalsed failid sõltuvad sellest.",
+  "wgs84_reference": {
+    "lat": 59.3465786,
+    "lon": 26.3526351
+  }
+}
