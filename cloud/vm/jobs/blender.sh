@@ -26,13 +26,18 @@ for h in $HERO; do
   # täismesh on küpsetuse allikas; lihtsustatud koopia läheb ka stseeni
 done
 OUTDIR=$RK_IN/out
-if [ ! -d "$OUTDIR" ] && [ -d "$RK_IN/raw" ]; then
+RAWDIR=$RK_IN/raw
+# sisend võib olla ka toorlehed ise (input/<nimi>/dtm, lod2, ...)
+if [ ! -d "$RAWDIR" ] && { [ -d "$RK_IN/dtm" ] || [ -d "$RK_IN/lod2" ]; }; then
+  RAWDIR=$RK_IN
+fi
+if [ ! -d "$OUTDIR" ] && { [ -d "$RAWDIR/dtm" ] || [ -d "$RAWDIR/lod2" ]; }; then
   log "andmetorustik: raw/ -> out/ (python -m rakvere all)"
   PY=$RK_WORK/pyenv
   /usr/bin/python3 -m venv "$PY"
   "$PY/bin/pip" install -q --upgrade pip
   "$PY/bin/pip" install -q -r "$RK_ROOT/repo/requirements.txt"
-  ln -sfn "$RK_IN/raw" "$RK_ROOT/repo/raw"
+  rm -rf "$RK_ROOT/repo/raw"; ln -sfn "$RAWDIR" "$RK_ROOT/repo/raw"
   ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere all )
   OUTDIR=$RK_ROOT/repo/out
   # torustiku väljund ka tulemusse (järgmine kord saab kasutada input/<nimi>/out/)
