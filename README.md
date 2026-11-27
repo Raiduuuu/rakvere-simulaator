@@ -8,27 +8,27 @@ koordinaadiraam → Blender → teelint.
 
 Kontrollitud OSM-i pealt 27.11.2026 (`data/osm/route_ways.json`):
 
+Sõidusuund on valitud nii, et kogu ring on liikluseeskirja järgi läbitav.
+
 | Lõik | Kate | Pikkus |
 |---|---|---|
-| Pikk tn (Tallinna → Tõusu) | graniitsillutis (`SETT`) | 861 m |
-| Tõusu tn | asfalt | 564 m |
-| Vallikraavi tn (põhja suunas) | asfalt | 432 m |
-| F. R. Kreutzwaldi tn | asfalt | 167 m |
-| Tallinna tn (Kreutzwaldi → Pikk) | asfalt | 43 m |
-| **Kokku (suletud ring)** | | **≈ 2,07 km** |
+| Tallinna tn (Pikk → Kreutzwaldi) | asfalt | 43 m |
+| F. R. Kreutzwaldi tn | asfalt | 181 m |
+| Vallikraavi tn (lõuna suunas, läänepoolne haru) | asfalt | 432 m |
+| Tõusu tn (üle Vallimäe, allamäge Pikale) | asfalt | 564 m |
+| Pikk tn (Tõusu → Tallinna) | graniitsillutis (`SETT`) | 861 m |
+| **Kokku (suletud ring)** | | **≈ 2,08 km** |
 
 Tähelepanekud OSM-ist:
 
-* **Ring on 2,07 km, mitte 2,3–2,5 km.** Tallinna tn jääb ringi vaid 43 m
+* **Ring on 2,08 km, mitte 2,3–2,5 km.** Tallinna tn jääb ringi vaid 43 m
   ulatuses: Kreutzwaldi suubub Tallinnasse otse Pika ristmiku kõrval.
   Tallinna lõik Lai tänavast Pikani (~230 m) ei ole ringi osa. Kui seda tahta,
   peaks see olema eraldi stardisirge või ring peaks olema pikem.
 * **Tõusu põhjapoolne lõik (way 4594390) on ühesuunaline Vallikraavilt lõunasse.**
-  Valitud sõidusuunas (Pikk lõunasse → Tõusu → Vallikraavi põhja) sõidame
-  sellel ~256 m lõigul vastu. Rajal see füüsiliselt ei sega. Vastupidises suunas
-  (Tallinna → Kreutzwaldi → Vallikraavi läänepoolne haru → Tõusu → Pikk põhja)
-  on kogu ring liikluseeskirja järgi läbitav. `tests/test_coords_route.py`
-  kontrollib mõlemat varianti.
+  Esialgses suunas (Pikk lõunasse → Tõusu üles → Vallikraavi põhja) sõidaks
+  sellel ~256 m lõigul vastu liiklust, seetõttu sõidetakse ringi vastupidi.
+  `tests/test_coords_route.py` kontrollib mõlemat varianti.
 * Parkali ja Vallimäe tee ei ole trassis (jalakäijate tänavad).
 
 Trass on kirjas failis `config/route.json`: OSM way + algus- ja lõppsõlm iga lõigu

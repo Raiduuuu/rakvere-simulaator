@@ -4,10 +4,10 @@ Vajalik ala (trass + 150 m puhver), L-EST97 / EPSG:3301:
 
 | | min | max |
 |---|---|---|
-| Easting (E) | 633 514 | 634 143 |
+| Easting (E) | 633 501 | 634 143 |
 | Northing (N) | 6 580 489 | 6 581 651 |
 
-WGS84: 59.3415…59.3517 N, 26.3467…26.3585 E (≈ 630 × 1160 m).
+WGS84: 59.3415…59.3517 N, 26.3465…26.3585 E (≈ 640 × 1160 m).
 Täpsed piirid kirjutab `python -m rakvere route` faili `out/bbox_3301.json`.
 
 ## Kust

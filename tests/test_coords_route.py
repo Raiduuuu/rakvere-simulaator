@@ -57,35 +57,31 @@ def test_real_route_builds_closed_loop(project):
     # päris OSM geomeetria järgi ~2,07 km
     assert 2000 < r.length_m < 2150
     names = [n for n, _, _ in r.summary()]
-    assert names == ["Pikk", "Tõusu", "Vallikraavi", "Kreutzwaldi", "Tallinna"]
+    assert names == ["Tallinna", "Kreutzwaldi", "Vallikraavi", "Tõusu", "Pikk"]
     surf = {n: s for n, s, _ in r.summary()}
     assert surf["Pikk"] == "SETT" and surf["Tõusu"] == "ASPHALT"
-    # Tõusu põhjaosa on ühesuunaline vastu meie sõidusuunda
-    assert any("4594390" in w for w in r.warnings)
-    assert not any("highway=pedestrian" in w or "highway=footway" in w for w in r.warnings)
-
-
-def test_reverse_direction_has_no_oneway_conflict(project):
-    """Vastupidine suund: Vallikraavi läänepoolne haru (4077729) + Tõusu lõunasuunas."""
-    prj = Project(project)
-    legs = prj.config["legs"]
-    rev = []
-    for leg in reversed(legs):
-        rev.append({**leg, "from": leg["to"], "to": leg["from"]})
-    # Vallikraavi põhjaosas vaheta idapoolne haru läänepoolse vastu ja
-    # Kreutzwaldi lühike ühenduslõik lisa ette
-    out = []
-    for leg in rev:
-        if leg["way"] == 4578135:
-            out.append({**leg, "to": 20257649})
-            out.append({"way": 326226389, "from": 20257649, "to": 20436047, "name": "Kreutzwaldi", "surface": "ASPHALT", "width_m": 7.0})
-        elif leg["way"] == 4077730:
-            out.append({**leg, "way": 4077729, "from": 20436047, "to": 20257648})
-        else:
-            out.append(leg)
-    from rakvere.route import build_route, load_osm_ways
-    r = build_route({**prj.config, "legs": out}, load_osm_ways(project / prj.config["osm_file"]))
+    # valitud suund on kogu ulatuses liikluseeskirja järgi läbitav
     assert r.warnings == []
+
+
+def test_original_direction_warns_about_tousu_oneway(project):
+    """Esialgne suund (Pikk lõunasse -> Tõusu üles) sõidab Tõusu põhjaosas vastu."""
+    prj = Project(project)
+    legs = list(reversed(prj.config["legs"]))
+    fwd = []
+    for leg in legs:
+        leg = {**leg, "from": leg["to"], "to": leg["from"]}
+        if leg["way"] == 326226389:
+            continue
+        if leg["way"] == 4578135:
+            leg["from"] = 20257649
+        if leg["way"] == 4077729:
+            leg = {**leg, "way": 4077730, "from": 20257648, "to": 20257649}
+        fwd.append(leg)
+    from rakvere.route import build_route, load_osm_ways
+    r = build_route({**prj.config, "legs": fwd}, load_osm_ways(project / prj.config["osm_file"]))
+    assert [n for n, _, _ in r.summary()][0] == "Pikk"
+    assert len(r.warnings) == 1 and "4594390" in r.warnings[0]
     assert 2000 < r.length_m < 2150
 
 
