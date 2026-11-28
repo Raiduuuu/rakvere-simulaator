@@ -55,15 +55,29 @@ def bbox_to_wgs(bbox) -> tuple[float, float, float, float]:
     return float(min(lats)), float(min(lons)), float(max(lats)), float(max(lons))
 
 
-def fetch(bbox, out_path: Path, timeout: int = 90) -> dict:
+# peaserver on vahel üle koormatud -> proovi järjest peeglitega
+OVERPASS_MIRRORS = (OVERPASS_URL, "https://overpass.kumi.systems/api/interpreter",
+                    "https://overpass.private.coffee/api/interpreter")
+
+
+def fetch(bbox, out_path: Path, timeout: int = 90, urls=OVERPASS_MIRRORS) -> dict:
     q = overpass_query(bbox_to_wgs(bbox), timeout)
-    req = urllib.request.Request(
-        OVERPASS_URL,
-        data=urllib.parse.urlencode({"data": q}).encode(),
-        headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "rakvere-simulaator/0.1"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout + 30) as r:
-        data = json.loads(r.read().decode("utf-8"))
+    body = urllib.parse.urlencode({"data": q}).encode()
+    data, errors = None, []
+    for url in urls:
+        req = urllib.request.Request(
+            url, data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "rakvere-simulaator/0.1"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout + 30) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            break
+        except (OSError, ValueError) as e:  # URLError/HTTPError/timeout on OSError
+            errors.append(f"{url}: {e}")
+            print(f"[OSM] {url} ei vastanud ({e}), proovin järgmist")
+    if data is None:
+        raise RuntimeError("Overpass ei vastanud: " + "; ".join(errors))
     data["source"] = "OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright), Overpass API"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")

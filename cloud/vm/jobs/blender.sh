@@ -41,7 +41,16 @@ if [ ! -d "$OUTDIR" ] && { [ -d "$RAWDIR/dtm" ] || [ -d "$RAWDIR/lod2" ]; }; the
   rm -rf "$RK_ROOT/repo/raw"; ln -sfn "$RAWDIR" "$RK_ROOT/repo/raw"
   ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere all )
   # tänavainventar OSM-ist (masinal on internet; kui Overpass ei vasta, paigutatakse protseduuriliselt)
-  ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere osm-objects ) || log "OSM objektid: Overpass ei vastanud, jätkan ilma"
+  if ! ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere osm-objects ); then
+    # Overpass ei vastanud: võta eelmise jooksu vastus bucketist (sama ala, ODbL), muidu protseduuriline inventar
+    if gs_exists "output/$RK_DATA/osm/objektid.json"; then
+      log "OSM objektid: Overpass ei vastanud, kasutan eelmise jooksu output/$RK_DATA/osm/objektid.json"
+      gcloud storage cp -q "gs://$RK_BUCKET/output/$RK_DATA/osm/objektid.json" "$RK_ROOT/repo/data/osm/objektid.json"
+      ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere osm-objects ) || log "OSM objektid: vahemälu ei sobinud, jätkan ilma"
+    else
+      log "OSM objektid: Overpass ei vastanud, jätkan ilma"
+    fi
+  fi
   if [ -f "$RK_ROOT/repo/data/osm/objektid.json" ]; then
     mkdir -p "$RK_OUT/osm" && cp "$RK_ROOT/repo/data/osm/objektid.json" "$RK_OUT/osm/"
   fi
