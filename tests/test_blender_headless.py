@@ -283,3 +283,124 @@ def test_sign_atlas_and_kinds():
     assert street_ac.sign_kind({"traffic_sign": "EE:123"}, "sign") == "generic"
     u0, v0, du, dv = street_ac.sign_cell("stop")
     assert (u0, v0, du, dv) == (0.25, 0.5, 0.25, 0.5)
+
+
+def _read_kn5(path: Path):
+    """Minimaalne KN5 v5 lugeja: (tekstuurid, materjalid, sõlmed); kontrollib, et fail loeti lõpuni."""
+    import struct
+
+    b = path.read_bytes()
+    p = [6]
+
+    def r(fmt):
+        v = struct.unpack_from(fmt, b, p[0])
+        p[0] += struct.calcsize(fmt)
+        return v if len(v) > 1 else v[0]
+
+    def s():
+        n = r("I")
+        p[0] += n
+        return b[p[0] - n:p[0]].decode()
+
+    assert b[:6] == b"sc6969" and r("I") == 5
+    tex = {}
+    for _ in range(r("i")):
+        r("i")
+        name = s()
+        n = r("I")
+        tex[name] = b[p[0]:p[0] + n]
+        p[0] += n
+    mats = []
+    for _ in range(r("i")):
+        m = {"name": s(), "shader": s(), "props": {}, "tex": {}}
+        r("B"), r("?"), r("i")
+        for _ in range(r("I")):
+            pn = s()
+            a = r("f"); r("2f"); c = r("3f"); r("4f")
+            m["props"][pn] = (a, c)
+        for _ in range(r("I")):
+            slot = s(); r("I"); m["tex"][slot] = s()
+        mats.append(m)
+    nodes = []
+
+    def node():
+        cls, name, nch, _ = r("I"), s(), r("I"), r("?")
+        d = {"cls": cls, "name": name}
+        if cls == 1:
+            d["m"] = r("16f")
+        else:
+            d["cast"], d["vis"], d["transp"] = r("?"), r("?"), r("?")
+            nv = r("I")
+            v = np.frombuffer(b, np.float32, nv * 11, p[0]).reshape(nv, 11)
+            p[0] += nv * 44
+            ni = r("I")
+            idx = np.frombuffer(b, np.uint16, ni, p[0])
+            p[0] += ni * 2
+            d.update(pos=v[:, :3], nv=nv, maxidx=int(idx.max()) if ni else -1, mat=r("I"))
+            r("I"), r("2f"), r("3f"), r("f")
+            d["rend"] = r("?")
+        nodes.append(d)
+        for _ in range(nch):
+            node()
+
+    node()
+    assert p[0] == len(b)
+    return tex, mats, nodes
+
+
+def test_kn5_modules(tmp_path):
+    """Rada -> KN5 moodulid + models.ini (vajab RK_KN5_ADDON = blender-assetto-corsa-tools kaust)."""
+    import os
+
+    import build_scene
+    import kn5_ac
+    import street_ac
+    import track_ac
+
+    addon = os.environ.get("RK_KN5_ADDON")
+    if not addon or not (Path(addon) / "__init__.py").exists():
+        pytest.skip("RK_KN5_ADDON pole seatud (git clone moppius/blender-assetto-corsa-tools)")
+    out = _track_fixture(tmp_path)
+    res = tmp_path / "res"
+    blend = res / "rakvere.blend"
+    bpy.ops.wm.read_homefile(use_empty=True)
+    build_scene.main(["--out", str(out), "--save", str(blend)])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    track_ac.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend), "--tex-res", "64",
+                   "--ac-dir", str(res / "ac")])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    street_ac.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend)])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    n_obj = len(bpy.data.objects)
+
+    track = res / "rada" / "rakvere"
+    kn5_ac.main(["--addon", addon, "--out", str(track), "--src", str(res / "ac")])
+    assert len(bpy.data.objects) == n_obj  # ajutised tükid kustutatud
+    ini = (track / "models.ini").read_text()
+    assert ini.count("[MODEL_") == 3 and "FILE=rakvere_tee.kn5" in ini
+    assert not (track / "rakvere.kn5").exists()
+    for f in ("data/surfaces.ini", "ui/ui_track.json", "map.png", "data/map.ini"):
+        assert (track / f).exists(), f
+
+    tex, mats, nodes = _read_kn5(track / "rakvere_tee.kn5")
+    by = {m["name"]: m for m in mats}
+    assert by["asfalt"]["shader"] == "ksPerPixelNM"
+    assert set(by["asfalt"]["tex"]) == {"txDiffuse", "txNormal"}
+    assert all(t in tex and tex[t][:4] == b"\x89PNG" for m in mats for t in m["tex"].values())
+    meshes = [n for n in nodes if n["cls"] == 2]
+    road = [n for n in meshes if n["name"].startswith("1ROAD")]
+    assert road and abs(road[0]["pos"][:, 1].max() - 0.7) < 1e-3  # Blender Z -> AC Y
+    walls = [n for n in meshes if n["name"].startswith("1WALL")]
+    assert walls and not any(n["rend"] or n["cast"] for n in walls)
+    assert all(n["maxidx"] < n["nv"] <= 65536 for n in meshes)
+    start = next(n for n in nodes if n["name"] == "AC_START_0")
+    m = np.array(start["m"]).reshape(4, 4)  # veerg-major: m[3] = nihe
+    assert abs(m[3][0] + 100) < 1e-3 and abs(m[3][2]) < 2  # x = -100, AC z = -Blender y
+    assert {"AC_PIT_0", "AC_TIME_0_L", "AC_TIME_0_R", "AC_HOTLAP_START_0"} <= {n["name"] for n in nodes}
+
+    _, mats, nodes = _read_kn5(track / "rakvere_linn.kn5")
+    assert sum(n["name"].startswith("1GRASS_maastik") for n in nodes if n["cls"] == 2) > 1  # tükeldatud
+    _, mats, _ = _read_kn5(track / "rakvere_inventar.kn5")
+    lamp = next(m for m in mats if m["name"] == "lamp_klaas")
+    assert max(lamp["props"]["ksEmissive"][1]) > 1.0  # latern helendab
+    assert "models.ini" in (res / "rada" / "kn5_kontroll.txt").read_text(encoding="utf-8")

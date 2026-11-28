@@ -10,10 +10,11 @@
 #
 # Väljund gs://<bucket>/output/<nimi>/ :
 #   rakvere.blend, textures/*.png, ac/*.fbx (+ ac/kontroll.txt, ac/data/surfaces.ini), eelvaated/*.png
+#   rada/rakvere/ (KN5 + models.ini, valmis AC rajakaust) ja rakvere_ac.zip
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 P() { jq_get "$RK_JOB_JSON" "params.$1" "$2"; }
-HERO=$(P hero ""); STEPS=$(P steps build,track,bake,city,street,export,render); RES=$(P bake_res 4096)
+HERO=$(P hero ""); STEPS=$(P steps build,track,bake,city,street,export,render,kn5); RES=$(P bake_res 4096)
 CAGE=$(P cage 0.5); EXPORT=$(P export Rada,MaRu,Puud,Seinad,Margid,Inventar,Fassaadid,Hero,AC)
 PRES=$(P preview_res 1920x1080); PSAMP=$(P preview_samples 96)
 
@@ -99,10 +100,27 @@ if [[ $STEPS == *render* ]]; then
     log "eelvaated vahele: $ROUTE puudub"
   fi
 fi
+if [[ $STEPS == *kn5* ]]; then
+  # KN5 otse Blenderist (ksEditorit pole vaja): moppius/blender-assetto-corsa-tools kindla commit'iga
+  KN5_ADDON=$RK_WORK/kn5_exporter
+  KN5_COMMIT=5f0c163cd75f071b21b7f8f98651d50870cf8e85
+  if [ ! -f "$KN5_ADDON/__init__.py" ]; then
+    rm -rf "$KN5_ADDON" && mkdir -p "$KN5_ADDON"
+    ( cd "$KN5_ADDON" && git init -q && git remote add origin https://github.com/moppius/blender-assetto-corsa-tools.git \
+      && git fetch -q --depth 1 origin "$KN5_COMMIT" && git checkout -q FETCH_HEAD ) || log "KN5 eksportija kloonimine ebaõnnestus"
+  fi
+  log "Blender: KN5 moodulid + models.ini"
+  "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/kn5_ac.py" -- \
+    --addon "$KN5_ADDON" --out "$RK_OUT/rada/rakvere" --src "$RK_OUT/ac" --textures "$RK_OUT/rada/kn5_tex" \
+    || { log "KN5 eksport ebaõnnestus, zip tuleb FBX-idest"; rm -f "$RK_OUT/rada/rakvere/models.ini"; }
+fi
 rm -f "$RK_OUT"/*.blend1
-# valmis AC pakk: rakvere_ac.zip, mille sees kaust rakvere/ (lahti pakkida content/tracks/ alla)
-if [ -d "$RK_OUT/ac" ]; then
-  python3 - "$RK_OUT/ac" "$RK_OUT/rakvere_ac.zip" <<'PYZIP'
+# valmis AC pakk: rakvere_ac.zip, mille sees kaust rakvere/ (lahti pakkida content/tracks/ alla).
+# KN5 olemas -> valmis rajakaust; muidu FBX-id ksEditori jaoks.
+ZIPSRC=$RK_OUT/ac
+[ -f "$RK_OUT/rada/rakvere/models.ini" ] && ZIPSRC=$RK_OUT/rada/rakvere
+if [ -d "$ZIPSRC" ]; then
+  python3 - "$ZIPSRC" "$RK_OUT/rakvere_ac.zip" <<'PYZIP'
 import sys, zipfile
 from pathlib import Path
 src, dst = Path(sys.argv[1]), Path(sys.argv[2])

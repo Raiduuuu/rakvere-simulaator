@@ -164,9 +164,8 @@ def main(argv: list[str]) -> None:
     if a.surfaces.exists():
         (a.out / "data").mkdir(exist_ok=True)
         shutil.copy(a.surfaces, a.out / "data" / "surfaces.ini")
-        report.append("data/surfaces.ini: lisapinnad SETT, SIDEWALK")
-    report.append("Järgmine samm: ksEditor -> rakvere.fbx -> shaderid (ksPerPixel / ksPerPixelNM) -> KN5 "
-                  "content/tracks/rakvere/rakvere.kn5; data/ kaust sinna kõrvale. Kontrolli AC_START_0 suunda.")
+        report.append("data/surfaces.ini: ROAD, SETT, KERB, SIDEWALK, GRASS")
+    report.append("KN5 teeb samm kn5 (kn5_ac.py) otse; FBX on varuks ksEditori jaoks. Kontrolli AC_START_0 suunda.")
     for o in temp:
         me = o.data
         bpy.data.objects.remove(o, do_unlink=True)

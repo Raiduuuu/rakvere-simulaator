@@ -177,7 +177,7 @@ python cloud/gpu.py run blender scene1 --hero tarvas pikk1
 python cloud/gpu.py download scene1
 ```
 
-Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac.py` → `render_preview.py`
+Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `dress_city.py` → `street_ac.py` → `export_ac.py` → `render_preview.py` → `kn5_ac.py`
 (kaustas `blender/headless/`).
 
 * **track**: teelindile tekstuurid (asfalt, graniitsillutis, äärekivi, kõnnitee; diffuse + normal,
@@ -206,11 +206,19 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac
   `KATUS_<nimi>`. Algsed LOD2 hooned peidetakse. EMIT režiim: valgus ei küpseta sisse.
   Kohad, kuhu fotodelt infot pole (hoovid), saavad neutraalse halli.
 * Valikud: `--bake-res 4096`, `--cage 0.5` (kiire ulatus seinast, m; suurenda, kui joondus on ebatäpne),
-  `--steps build,track,bake,city,street,export,render`,
+  `--steps build,track,bake,city,street,export,render,kn5`,
   `--export Rada,MaRu,Puud,Seinad,Margid,Inventar,Fassaadid,Hero,AC`.
 * Eksport tükeldab liiga suured meshid (DTM) 100 m ruutudeks (`--tile`) ja paneb `ac/data/surfaces.ini` kõrvale.
+* **kn5** (`kn5_ac.py`): KN5 otse Blenderist, ksEditorit pole vaja. Kirjutajaks on
+  [moppius/blender-assetto-corsa-tools](https://github.com/moppius/blender-assetto-corsa-tools)
+  (GPL-3, masin kloonib selle kindla commit'iga, repos seda pole). Rada on mooduliteks
+  `models.ini` kaudu: `rakvere_tee.kn5` (Rada, Seinad, Margid, AC ankrud), `rakvere_linn.kn5`
+  (MaRu, Fassaadid, Hero) ja `rakvere_inventar.kn5` (Puud, Inventar). Shader: normal map'iga
+  materjal `ksPerPixelNM`, muu `ksPerPixel`; tekstuurita materjal saab 4x4 PNG põhivärvist.
+  `1WALL_*` on nähtamatud. Tulemus on `rada/rakvere/`, aruanne `rada/kn5_kontroll.txt`.
 * Valmis AC pakk on `output/<nimi>/rakvere_ac.zip` (sees kaust `rakvere/`): paki lahti
-  `assettocorsa/content/tracks/` alla ja tee FBX-idest ksEditoriga KN5.
+  `assettocorsa/content/tracks/` alla, kõik muu on valmis. Kui KN5 samm ebaõnnestub, on zip-is
+  FBX-id ksEditori jaoks. AI joon (`ai/fast_lane.ai`) tuleb mängus salvestada.
 * `ac/kontroll.txt` märgib AC probleemid: mesh > 65 535 tipu, valesti nimetatud sõidetavad pinnad, puuduv materjal.
 
 **Käsitsi joondatud stseen.** Kui hero-objekt vajab peenjoondust, tee see oma Blenderis,

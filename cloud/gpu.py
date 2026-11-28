@@ -529,9 +529,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--mesh-res", type=int, default=1024)
     g = p.add_argument_group("blender")
     g.add_argument("--hero", nargs="*", help="fotogrammeetria tulemused (nimed), mida küpsetada")
-    g.add_argument("--steps", default="build,track,bake,city,street,export,render",
+    g.add_argument("--steps", default="build,track,bake,city,street,export,render,kn5",
                    help="build, track (teepinnad, maastik, AC objektid), bake, city (katused, fassaadid, puud), "
-                        "street (teemärgistus, valgustid, märgid), export, render")
+                        "street (teemärgistus, valgustid, märgid), export (FBX), render, kn5 (valmis AC rada)")
     g.add_argument("--preview-res", default="1920x1080")
     g.add_argument("--preview-samples", type=int, default=96)
     g.add_argument("--bake-res", type=int, default=4096)

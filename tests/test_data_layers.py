@@ -261,3 +261,22 @@ def test_osm_objects_to_local():
     assert [ln["kind"] for ln in loc["lines"]] == ["crossing", "fence"]
     q = osm_features.overpass_query(osm_features.bbox_to_wgs((633700, 6580500, 634300, 6581700)))
     assert "street_lamp" in q and "59.3" in q and "26.3" in q
+
+
+def test_ac_surfaces_ini():
+    import configparser
+    from pathlib import Path
+
+    ini = configparser.ConfigParser()
+    ini.optionxform = str
+    ini.read(Path(__file__).resolve().parent.parent / "config" / "ac" / "surfaces.ini", encoding="utf-8")
+    secs = ini.sections()
+    assert secs == [f"SURFACE_{i}" for i in range(len(secs))]  # järjest, lünkadeta
+    keys = [ini[s]["KEY"] for s in secs]
+    assert set(keys) == {"ROAD", "SETT", "KERB", "SIDEWALK", "GRASS"}
+    assert not any(a != b and b.startswith(a) for a in keys for b in keys)  # eesliidete kokkupõrge
+    for s in secs:
+        sl = float(ini[s]["SIN_LENGTH"])
+        assert sl == 0 or sl >= 0.25, (s, sl)  # 333 Hz füüsika
+    valid = {ini[s]["KEY"]: ini[s]["IS_VALID_TRACK"] for s in secs}
+    assert valid["SIDEWALK"] == "0" and valid["GRASS"] == "0" and valid["SETT"] == "1"
