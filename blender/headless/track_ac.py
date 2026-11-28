@@ -287,7 +287,7 @@ def place_ac_objects(cl, start_s: float = 0.0, slots: int = 4) -> list[str]:
 
 
 # --- põrkeseinad -------------------------------------------------------------------
-def build_walls(cl, behind_m: float = 2.6, height: float = 3.0, chunk: int = 100) -> int:
+def build_walls(cl, behind_m: float = 2.7, height: float = 3.0, chunk: int = 100) -> int:
     """1WALL_<pool>_<nr>: vertikaalne lint keskjoonest w/2 + behind_m kaugusel mõlemal pool."""
     col = get_collection("Seinad")
     mat = bpy.data.materials.get("sein_nahtamatu") or bpy.data.materials.new("sein_nahtamatu")
@@ -316,7 +316,8 @@ def build_walls(cl, behind_m: float = 2.6, height: float = 3.0, chunk: int = 100
                 verts += [(q.x, q.y, q.z - 1.0), (q.x, q.y, q.z + height)]
                 if j:
                     b = 2 * j
-                    faces.append((b - 2, b, b + 1, b - 1) if sign > 0 else (b - 2, b - 1, b + 1, b))
+                    # normaal tee poole: AC sein põrgatab ainult esikülje poolt, tagant sõidab läbi
+                    faces.append((b - 2, b - 1, b + 1, b) if sign > 0 else (b - 2, b, b + 1, b - 1))
             name = f"1WALL_{side_name}_{k:03d}"
             old = bpy.data.objects.get(name)
             if old:
