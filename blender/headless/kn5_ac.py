@@ -43,11 +43,41 @@ def load_addon(path: Path):
     path = path.resolve()
     if not (path / "__init__.py").exists():
         raise SystemExit(f"KN5 eksportijat pole: {path} (git clone https://github.com/moppius/blender-assetto-corsa-tools)")
+    patch_addon(path)
     sys.path.insert(0, str(path.parent))
     mod = importlib.import_module(path.name)
     if not hasattr(bpy.types.Material, "assettoCorsa"):
         mod.register()
     return importlib.import_module(f"{path.name}.exporter")
+
+
+# Addoni node_writer kirjutab normaali objekti lokaalteljestikus ja tangendi Blenderi telgedes
+# (konverteerimata). Pööratud/skaleeritud objektidel ja kõigil ksPerPixelNM pindadel annab see
+# AC-s vale valguse -> parandame lähtekoodi enne importi (kindel commit, vt blender.sh).
+_NW_PATCH = [
+    ("            matrix = obj.matrix_world\n",
+     "            matrix = obj.matrix_world\n"
+     "            nmat = matrix.to_3x3().inverted_safe().transposed()\n"
+     "            tmat = matrix.to_3x3()\n"),
+    ("converted_normal = convert_vector3(loop.normal)",
+     "converted_normal = convert_vector3((nmat @ loop.normal).normalized())"),
+    ("tangent = loop.tangent\n",
+     "tangent = convert_vector3((tmat @ loop.tangent).normalized())\n"),
+]
+
+
+def patch_addon(path: Path) -> None:
+    f = path / "exporter" / "node_writer.py"
+    src = f.read_text(encoding="utf-8")
+    if "nmat @ loop.normal" in src:
+        return
+    for old, new in _NW_PATCH:
+        if src.count(old) != 1:
+            raise SystemExit(f"KN5 addoni paik ei sobi ({old.strip()[:40]}...), kontrolli commit'i")
+        src = src.replace(old, new)
+    f.write_text(src, encoding="utf-8")
+    for pyc in (path / "exporter" / "__pycache__").glob("node_writer*.pyc"):
+        pyc.unlink()
 
 
 # --- materjalid ------------------------------------------------------------------------
@@ -91,14 +121,29 @@ def solid_image(mat, tex_dir: Path):
     return img
 
 
+def ac_name(img, suffix: str = ".png") -> None:
+    """AC/CSP tunneb KN5 sees tekstuuri vormingu nime laiendi järgi: nimi ilma .png/.dds-ita
+    jääb mängus laadimata (pind must). Pildi nimi = KN5 tekstuuri nimi."""
+    if Path(img.name).suffix.lower() in (".png", ".dds"):
+        return
+    stem, k = Path(img.name).stem.replace("/", "_").replace(".", "_"), 0
+    new = f"{stem}{suffix}"
+    while (other := bpy.data.images.get(new)) is not None and other != img:
+        k += 1
+        new = f"{stem}_{k}{suffix}"
+    img.name = new
+
+
 def png_ready(img, tex_dir: Path) -> None:
-    """KN5 kirjutaja pakib PNG/DDS faili otse; muu (JPEG, TIFF, genereeritud) -> PNG koopia tex_dir'i."""
+    """KN5 kirjutaja pakib PNG/DDS faili otse; muu (JPEG, TIFF, genereeritud) -> PNG koopia tex_dir'i.
+    Lõpuks saab pildi nimi laiendi (.png/.dds), muidu AC tekstuuri ei laadi."""
     raw = img.filepath_raw or img.filepath
     path = Path(bpy.path.abspath(raw)).resolve() if raw else None
     if img.packed_file is None and path and path.exists() and path.suffix.lower() in (".png", ".dds"):
         img.filepath = str(path)
         img.reload()
         if img.size[0] > 0:  # laaditud -> file_format = PNG/DDS
+            ac_name(img, path.suffix.lower())
             return
     if img.size[0] == 0:
         raise RuntimeError(f"pildil {img.name} pole andmeid ({raw})")
@@ -111,6 +156,7 @@ def png_ready(img, tex_dir: Path) -> None:
         img.unpack(method="REMOVE")
     img.filepath = str(out)
     img.reload()
+    ac_name(img)
 
 
 def setup_material(mat, tex_dir: Path) -> str:

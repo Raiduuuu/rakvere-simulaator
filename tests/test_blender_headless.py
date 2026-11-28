@@ -336,7 +336,7 @@ def _read_kn5(path: Path):
             ni = r("I")
             idx = np.frombuffer(b, np.uint16, ni, p[0])
             p[0] += ni * 2
-            d.update(pos=v[:, :3], nv=nv, maxidx=int(idx.max()) if ni else -1, mat=r("I"))
+            d.update(pos=v[:, :3], nrm=v[:, 3:6], tan=v[:, 8:11], nv=nv, maxidx=int(idx.max()) if ni else -1, mat=r("I"))
             r("I"), r("2f"), r("3f"), r("f")
             d["rend"] = r("?")
         nodes.append(d)
@@ -387,9 +387,14 @@ def test_kn5_modules(tmp_path):
     assert by["asfalt"]["shader"] == "ksPerPixelNM"
     assert set(by["asfalt"]["tex"]) == {"txDiffuse", "txNormal"}
     assert all(t in tex and tex[t][:4] == b"\x89PNG" for m in mats for t in m["tex"].values())
+    assert all(t.endswith(".png") for t in tex), tex.keys()  # ilma laiendita jääb AC-s mustaks
     meshes = [n for n in nodes if n["cls"] == 2]
     road = [n for n in meshes if n["name"].startswith("1ROAD")]
     assert road and abs(road[0]["pos"][:, 1].max() - 0.7) < 1e-3  # Blender Z -> AC Y
+    nrm, tan = road[0]["nrm"], road[0]["tan"]
+    assert nrm[:, 1].min() > 0.9  # tasane tee: normaal AC +Y
+    assert np.abs((nrm * tan).sum(1)).max() < 1e-3  # tangent AC telgedes, normaaliga risti
+    assert np.allclose(np.linalg.norm(tan, axis=1), 1, atol=1e-3)
     walls = [n for n in meshes if n["name"].startswith("1WALL")]
     assert walls and not any(n["rend"] or n["cast"] for n in walls)
     assert all(n["maxidx"] < n["nv"] <= 65536 for n in meshes)
