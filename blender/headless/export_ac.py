@@ -134,7 +134,7 @@ def check(objs, col_name: str) -> list[str]:
 
 def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(prog="export_ac.py")
-    ap.add_argument("--collections", default="Rada,MaRu,Puud,Seinad,Fassaadid,Hero,AC")
+    ap.add_argument("--collections", default="Rada,MaRu,Puud,Seinad,Margid,Inventar,Fassaadid,Hero,AC")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--tile", type=float, default=100.0, help="suurte meshide tükelduse ruut (m)")
     ap.add_argument("--surfaces", type=Path, default=HERE.parent.parent / "config" / "ac" / "surfaces.ini")

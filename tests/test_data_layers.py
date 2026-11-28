@@ -238,3 +238,26 @@ def test_trees_from_lidar(tmp_path):
     assert 11.0 < big[3] <= 12.1 and 2.5 <= big[4] <= 5.5
     assert 6.0 < small[3] <= 7.1 and small[4] < big[4]
     assert abs(big[2] - 0.0) < 1e-6  # maapind 80 m = Z0
+
+
+def test_osm_objects_to_local():
+    from rakvere import osm_features
+    from rakvere.coords import Origin, lest_to_wgs84
+
+    o = Origin(x0_easting=633830.0, y0_northing=6581070.0, z0_elevation=80.0)
+    lon, lat = lest_to_wgs84([633840.0, 633850.0], [6581080.0, 6581070.0])
+    data = {"elements": [
+        {"type": "node", "lat": lat[0], "lon": lon[0], "tags": {"highway": "street_lamp"}},
+        {"type": "node", "lat": lat[1], "lon": lon[1], "tags": {"traffic_sign": "EE:331", "maxspeed": "30"}},
+        {"type": "node", "lat": lat[1], "lon": lon[1], "tags": {"shop": "bakery"}},
+        {"type": "way", "tags": {"footway": "crossing", "highway": "footway"},
+         "geometry": [{"lat": lat[0], "lon": lon[0]}, {"lat": lat[1], "lon": lon[1]}]},
+        {"type": "way", "tags": {"barrier": "fence"}, "geometry": [{"lat": lat[0], "lon": lon[0]}]},
+    ]}
+    loc = osm_features.to_local(data, o)
+    kinds = [p["kind"] for p in loc["points"]]
+    assert kinds == ["lamp", "sign"]
+    assert abs(loc["points"][0]["x"] - 10) < 0.05 and abs(loc["points"][0]["y"] - 10) < 0.05
+    assert [ln["kind"] for ln in loc["lines"]] == ["crossing", "fence"]
+    q = osm_features.overpass_query(osm_features.bbox_to_wgs((633700, 6580500, 634300, 6581700)))
+    assert "street_lamp" in q and "59.3" in q and "26.3" in q

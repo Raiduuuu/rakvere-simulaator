@@ -187,9 +187,17 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac
   Ilma hero-objektideta jääb bake lihtsalt vahele.
   Lisaks: nähtamatud põrkeseinad `1WALL_*` (kollektsioon **Seinad**, kõnnitee taga),
   4 stardi- ja boksikohta ning `ac/ui/ui_track.json`, `ac/ui/outline.png`, `ac/map.png`, `ac/data/map.ini`.
-* **city** (`dress_city.py`, pärast bake'i): nähtavate LOD2 hoonete katused saavad ortofoto,
-  seinad korduva krohvi + aknaridade tekstuuri (6 värvi); `out/trees_local.csv` (torustik leiab
-  puud LiDAR-ist) -> kollektsioon **Puud**, välja jäetakse puud tee peal ja hoonetes.
+* **city** (`dress_city.py`, pärast bake'i): nähtavate LOD2 hoonete katused saavad ortofoto.
+  Hoone tüüp tuleb kujust: kirik/torn, paneelmaja, puitmaja või krohvitud kivimaja. Seinad
+  lõigatakse esimese korruse kõrguselt: all on sokkel, uks ja aknad, üleval korduvad korrused.
+  `out/trees_local.csv` (torustik leiab puud LiDAR-ist) -> kollektsioon **Puud**; välja
+  jäetakse puud tee peal ja hoonetes.
+* **street** (`street_ac.py`): teemärgistus kollektsiooni **Margid** (katkendlik keskjoon
+  asfaldil laiusega >= 5,5 m, sebrad OSM-i ülekäiguradadel, kabemustriga start-finiš).
+  Tänavainventar kollektsiooni **Inventar**: valgustid (vanalinnas laternad), liiklusmärgid,
+  foorid, pingid, prügikastid ning aiad, müürid ja hekid. Andmed tulevad failist
+  `out/osm_objektid_local.json` (`python -m rakvere osm-objects`; pilvemasin pärib selle ise
+  Overpassist). Ilma OSM-ita pannakse valgustid iga 30 m järel paremale kõnniteele.
 
 * `--hero` võtab fotogrammeetria tulemused: `*_2dgs.ply` läheb kollektsiooni **HeroHigh**
   (küpsetuse allikas, ei ekspordita), `*_25k.ply` kollektsiooni **Hero**.
@@ -198,7 +206,8 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac
   `KATUS_<nimi>`. Algsed LOD2 hooned peidetakse. EMIT režiim: valgus ei küpseta sisse.
   Kohad, kuhu fotodelt infot pole (hoovid), saavad neutraalse halli.
 * Valikud: `--bake-res 4096`, `--cage 0.5` (kiire ulatus seinast, m; suurenda, kui joondus on ebatäpne),
-  `--steps build,track,bake,city,export,render`, `--export Rada,MaRu,Puud,Seinad,Fassaadid,Hero,AC`.
+  `--steps build,track,bake,city,street,export,render`,
+  `--export Rada,MaRu,Puud,Seinad,Margid,Inventar,Fassaadid,Hero,AC`.
 * Eksport tükeldab liiga suured meshid (DTM) 100 m ruutudeks (`--tile`) ja paneb `ac/data/surfaces.ini` kõrvale.
 * `ac/kontroll.txt` märgib AC probleemid: mesh > 65 535 tipu, valesti nimetatud sõidetavad pinnad, puuduv materjal.
 

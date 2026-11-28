@@ -13,8 +13,8 @@
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 P() { jq_get "$RK_JOB_JSON" "params.$1" "$2"; }
-HERO=$(P hero ""); STEPS=$(P steps build,track,bake,city,export,render); RES=$(P bake_res 4096)
-CAGE=$(P cage 0.5); EXPORT=$(P export Rada,MaRu,Puud,Seinad,Fassaadid,Hero,AC)
+HERO=$(P hero ""); STEPS=$(P steps build,track,bake,city,street,export,render); RES=$(P bake_res 4096)
+CAGE=$(P cage 0.5); EXPORT=$(P export Rada,MaRu,Puud,Seinad,Margid,Inventar,Fassaadid,Hero,AC)
 PRES=$(P preview_res 1920x1080); PSAMP=$(P preview_samples 96)
 
 BL=$RK_SW/blender/blender
@@ -39,6 +39,11 @@ if [ ! -d "$OUTDIR" ] && { [ -d "$RAWDIR/dtm" ] || [ -d "$RAWDIR/lod2" ]; }; the
   "$PY/bin/pip" install -q -r "$RK_ROOT/repo/requirements.txt"
   rm -rf "$RK_ROOT/repo/raw"; ln -sfn "$RAWDIR" "$RK_ROOT/repo/raw"
   ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere all )
+  # tänavainventar OSM-ist (masinal on internet; kui Overpass ei vasta, paigutatakse protseduuriliselt)
+  ( cd "$RK_ROOT/repo" && "$PY/bin/python" -m rakvere osm-objects ) || log "OSM objektid: Overpass ei vastanud, jätkan ilma"
+  if [ -f "$RK_ROOT/repo/data/osm/objektid.json" ]; then
+    mkdir -p "$RK_OUT/osm" && cp "$RK_ROOT/repo/data/osm/objektid.json" "$RK_OUT/osm/"
+  fi
   OUTDIR=$RK_ROOT/repo/out
   # torustiku väljund ka tulemusse (järgmine kord saab kasutada input/<nimi>/out/)
   mkdir -p "$RK_OUT/out" && cp -r "$OUTDIR"/. "$RK_OUT/out/"
@@ -68,6 +73,11 @@ fi
 if [[ $STEPS == *city* ]]; then
   log "Blender: linn (katused ortofotolt, fassaadid, puud)"
   "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/dress_city.py" -- \
+    --out "$OUTDIR" --textures "$RK_OUT/textures" --save "$BLEND"
+fi
+if [[ $STEPS == *street* ]]; then
+  log "Blender: teemärgistus ja tänavainventar"
+  "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/street_ac.py" -- \
     --out "$OUTDIR" --textures "$RK_OUT/textures" --save "$BLEND"
 fi
 if [[ $STEPS == *export* ]]; then

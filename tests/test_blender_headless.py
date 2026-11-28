@@ -182,15 +182,29 @@ def test_city_dress_trees_walls_ui(tmp_path):
     dress_city.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend), "--tex-res", "128"])
     bpy.ops.wm.open_mainfile(filepath=str(blend))
 
-    b = bpy.data.objects["bldg_1"]
+    b = bpy.data.objects["bldg_1"]  # 9 m, lame katus -> krohvitud kivimaja
     mats = [s.material.name for s in b.material_slots]
-    assert mats[0].startswith("fassaad_") and mats[1] == "katus_orto"
-    roof = [p for p in b.data.polygons if p.material_index == 1]
-    assert len(roof) == 1  # LOD2_Katus
+    assert mats[0].startswith("fassaad_krohv_") and mats[0].endswith("_all"), mats
+    assert mats[1].endswith("_yla") and mats[2] == "katus_orto", mats
+    idx = [p.material_index for p in b.data.polygons]
+    assert idx.count(2) == 1  # LOD2_Katus
+    assert idx.count(0) >= 4 and idx.count(1) >= 4, idx  # seinad lõigatud 3,2 m kõrgusel
+    for p in b.data.polygons:
+        zc = sum((b.matrix_world @ b.data.vertices[i].co).z for i in p.vertices) / len(p.vertices)
+        if p.material_index == 1:
+            assert zc > 3.2
+        elif p.material_index == 0 and abs(p.normal.z) < 0.5:
+            assert zc < 3.2
+    roof = next(p for p in b.data.polygons if p.material_index == 2)
     uv = b.data.uv_layers.active.data
-    u, v = uv[roof[0].loop_start].uv  # katuse nurk (0, 0) -> DTM UV (20/40, 15/30)
-    assert abs(u - 0.5) < 0.01 and abs(v - 0.5) < 0.01, (u, v)
-    assert (res / "tex" / "fassaad_0_diffuse.png").exists()
+    for li in range(roof.loop_start, roof.loop_start + roof.loop_total):
+        w = b.matrix_world @ b.data.vertices[b.data.loops[li].vertex_index].co
+        if abs(w.x) < 1e-6 and abs(w.y) < 1e-6:  # katuse nurk (0, 0) -> DTM UV (20/40, 15/30)
+            u, v = uv[li].uv
+            assert abs(u - 0.5) < 0.01 and abs(v - 0.5) < 0.01, (u, v)
+    for name in ("fassaad_krohv_0_all", "fassaad_krohv_0_yla", "fassaad_puit_0_all", "fassaad_paneel_1_yla",
+                 "fassaad_kirik_0_yla"):
+        assert (res / "tex" / f"{name}_diffuse.png").exists(), name
 
     trees = bpy.data.objects["puud"]
     # 3 puud: üks tee peal ja üks hoones jäetakse välja
@@ -208,3 +222,64 @@ def test_city_dress_trees_walls_ui(tmp_path):
     export_ac.main(["--out", str(res / "ac")])
     rep = (res / "ac" / "kontroll.txt").read_text(encoding="utf-8")
     assert "Puud" in rep and "Seinad" in rep, rep
+
+
+def test_street_markings_inventory(tmp_path):
+    import json
+
+    import build_scene
+    import export_ac
+    import street_ac
+    import track_ac
+
+    out = _track_fixture(tmp_path)  # sirge 7 m asfalt x = -100..100, tee z = 0,7
+    osm = {"points": [
+        {"x": 20.0, "y": 0.5, "kind": "crossing", "tags": {"highway": "crossing"}},
+        {"x": 50.0, "y": 6.0, "kind": "sign", "tags": {"traffic_sign": "maxspeed", "maxspeed": "30"}},
+        {"x": 60.0, "y": 8.0, "kind": "bench", "tags": {"amenity": "bench"}},
+        {"x": 0.0, "y": 0.2, "kind": "signals", "tags": {"highway": "traffic_signals"}},
+        {"x": 10.0, "y": 90.0, "kind": "bench", "tags": {"amenity": "bench"}},  # liiga kaugel
+    ], "lines": [{"xy": [[-50, 10], [-40, 10]], "kind": "fence", "tags": {"barrier": "fence"}}]}
+    (out / "osm_objektid_local.json").write_text(json.dumps(osm))
+    res = tmp_path / "res"
+    blend = res / "rakvere.blend"
+    bpy.ops.wm.read_homefile(use_empty=True)
+    build_scene.main(["--out", str(out), "--save", str(blend)])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    track_ac.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend), "--tex-res", "64"])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    street_ac.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend)])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+
+    m = bpy.data.objects["margistus"]
+    co = np.array([v.co[:] for v in m.data.vertices])
+    assert np.allclose(co[:, 2], 0.7 + street_ac.PAINT_LIFT, atol=1e-3)  # värv teel, 1,2 cm kõrgemal
+    dash = co[np.abs(co[:, 1]) < 0.1]
+    assert len(dash) > 40  # keskjoone kriipsud
+    zeb = co[(np.abs(co[:, 0] - 20) < 1.6) & (np.abs(co[:, 1]) > 1.0)]
+    assert zeb[:, 1].max() > 2.5 and zeb[:, 1].min() < -2.5  # sebra üle kogu tee
+    assert (np.abs(co[:, 0] + 100) < 1.1).sum() >= 14  # kabemustriga start-finiš
+
+    inv = bpy.data.objects["inventar"]
+    mats = {s.material.name for s in inv.material_slots}
+    assert {"metall_hall", "lamp_klaas", "margid", "pink_puit", "aed_puit", "foor_punane"} <= mats, mats
+    co = np.array([inv.matrix_world @ v.co for v in inv.data.vertices])
+    assert co[:, 2].max() > 8.0  # valgustid 8 m
+    assert co[:, 1].max() < 12   # kauge pink jäi välja
+    assert (res / "tex" / "margid_atlas_diffuse.png").exists()
+
+    export_ac.main(["--out", str(res / "ac")])
+    rep = (res / "ac" / "kontroll.txt").read_text(encoding="utf-8")
+    assert "Margid" in rep and "Inventar" in rep, rep
+
+
+def test_sign_atlas_and_kinds():
+    import street_ac
+
+    img = street_ac.sign_atlas(64)
+    assert img.shape == (128, 256, 3)
+    assert street_ac.sign_kind({"traffic_sign": "maxspeed", "maxspeed": "30"}, "sign") == "speed30"
+    assert street_ac.sign_kind({}, "give_way") == "give_way"
+    assert street_ac.sign_kind({"traffic_sign": "EE:123"}, "sign") == "generic"
+    u0, v0, du, dv = street_ac.sign_cell("stop")
+    assert (u0, v0, du, dv) == (0.25, 0.5, 0.25, 0.5)

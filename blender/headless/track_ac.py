@@ -125,11 +125,11 @@ SURFACES = {  # OBJ materjal -> generaator
 
 
 def save_png(name: str, rgb: np.ndarray, folder: Path, non_color: bool = False) -> bpy.types.Image:
-    n = rgb.shape[0]
-    img = bpy.data.images.get(name) or bpy.data.images.new(name, n, n, alpha=False)
-    if tuple(img.size) != (n, n):
-        img.scale(n, n)
-    rgba = np.concatenate([rgb[::-1], np.ones((n, n, 1))], -1).astype(np.float32)
+    h, w = rgb.shape[:2]  # rida 0 = pildi ülaserv
+    img = bpy.data.images.get(name) or bpy.data.images.new(name, w, h, alpha=False)
+    if tuple(img.size) != (w, h):
+        img.scale(w, h)
+    rgba = np.concatenate([rgb[::-1], np.ones((h, w, 1))], -1).astype(np.float32)
     img.pixels.foreach_set(rgba.ravel())
     folder.mkdir(parents=True, exist_ok=True)
     img.filepath_raw = str(folder / f"{name}.png")

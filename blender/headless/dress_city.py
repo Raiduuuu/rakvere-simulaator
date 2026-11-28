@@ -6,8 +6,10 @@
 * LOD2 hooned (MaRu, materjal LOD2_Sein), mida küpsetus pole peitnud:
   - katused (LOD2_Katus) saavad UV ortofoto järgi (sama pilt mis DTM-il, UV-teisendus
     leitakse DTM-i tippudest) -> materjal ``katus_orto``;
-  - seinad saavad korduva fassaadi (4 akent x 4 korrust = 12 x 12,8 m, sokkel all),
-    6 värvivarianti hoone nime järgi -> ``fassaad_0..5``.
+  - hoone tüüp kuju järgi: kirik/torn (kõrge, kitsas, kaldkatus), paneelmaja (>= 12 m, lame
+    katus), puitmaja (<= 9 m, kitsas, kaldkatus; ~2/3 neist), muidu krohvitud kivimaja;
+  - seinad lõigatakse esimese korruse kõrguselt: all sokkel + uks + aknad
+    (``fassaad_<tüüp>_<värv>_all``), üleval korduvad korrused (``..._yla``).
 * Puud: out/trees_local.csv (x, y, z, h, r) -> üks mesh ``Puud/puud`` (tüvi + võra),
   välja jäetakse puud, mille tüvi on tee peal või hoone sees.
 """
@@ -23,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import bmesh  # noqa: E402
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Vector  # noqa: E402
@@ -32,7 +35,6 @@ from _common import get_collection, log, mesh_objects, save, script_args  # noqa
 from track_ac import _noise, _normal_from_height, save_png, textured_material  # noqa: E402
 
 WALL_MAT, ROOF_MAT, BASE_MAT = "LOD2_Sein", "LOD2_Katus", "LOD2_Pohi"
-BAY_M, STOREY_M, BAYS, STOREYS = 3.0, 3.2, 4, 4
 PLASTER = [  # sRGB
     (0.88, 0.79, 0.58),  # ooker
     (0.93, 0.89, 0.76),  # kreem
@@ -41,66 +43,166 @@ PLASTER = [  # sRGB
     (0.76, 0.81, 0.73),  # kahvaturoheline
     (0.80, 0.74, 0.66),  # beež
 ]
+WOOD = [(0.86, 0.73, 0.40), (0.56, 0.66, 0.52), (0.60, 0.33, 0.25), (0.72, 0.74, 0.73), (0.86, 0.83, 0.73)]
+PANEL = [(0.80, 0.79, 0.76), (0.74, 0.69, 0.62)]
+CHURCH = [(0.94, 0.93, 0.90)]
+UPPER_STOREYS = 3
+# tüüp: laius (m) akna kohta, korruse kõrgus, akende arv tekstuuril, värvid
+TYPES = {
+    "krohv": dict(bay=3.0, storey=3.2, bays=4, colors=PLASTER),
+    "puit": dict(bay=2.6, storey=2.9, bays=4, colors=WOOD),
+    "paneel": dict(bay=3.0, storey=2.8, bays=4, colors=PANEL),
+    "kirik": dict(bay=5.0, storey=7.0, bays=2, colors=CHURCH),
+}
 
 
-# --- fassaaditekstuur -----------------------------------------------------------
-def facade_texture(n: int, color, rng) -> tuple[np.ndarray, np.ndarray]:
-    """n x n pilt, mis katab BAYS x STOREYS akent; pildi alumine serv = maapind."""
-    W, H = BAYS * BAY_M, STOREYS * STOREY_M
-    yy, xx = np.mgrid[0:n, 0:n]
-    x = (xx + 0.5) / n * W            # m vasakult
-    z = (n - 1 - yy + 0.5) / n * H    # m maapinnast (pildi rida 0 = ülaserv)
-    bx = np.mod(x, BAY_M) - BAY_M / 2
-    sz = np.mod(z, STOREY_M)
-    storey = (z // STOREY_M).astype(int)
+# --- fassaaditekstuurid -----------------------------------------------------------
+def facade_texture(kind: str, color, ground: bool, n: int, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Fassaaditekstuur. ground=True: üks korrus (n x n/4, sokkel + uks), muidu UPPER_STOREYS korrust (n x n).
 
-    big = _noise(n, n / 12, rng)
-    fine = rng.random((n, n))
+    Pildi rida 0 = ülaserv; u kordub horisontaalselt (laius = bays * bay)."""
+    T = TYPES[kind]
+    bay, storey, bays = T["bay"], T["storey"], T["bays"]
+    W = bays * bay
+    ns = 1 if ground or kind == "kirik" else UPPER_STOREYS
+    if kind == "kirik":
+        ns = 2
+    H = ns * storey
+    nr = max(16, n // 4) if ground and kind != "kirik" else n
+    yy, xx = np.mgrid[0:nr, 0:n]
+    x = (xx + 0.5) / n * W
+    z = (nr - 1 - yy + 0.5) / nr * H
+    bi = (x // bay).astype(int)
+    bx = np.mod(x, bay) - bay / 2
+    sz = np.mod(z, storey)
+    big = _noise(n, n / 12, rng)[:nr]
+    fine = rng.random((nr, n))
     base = np.array(color)[None, None, :] * (0.94 + 0.08 * big[..., None] + 0.03 * (fine[..., None] - 0.5))
-    dirt = np.clip(1 - z / 2.5, 0, 1)[..., None] * 0.12
-    rgb = base * (1 - dirt)
     h = 0.5 + 0.1 * big
+    rgb = base.copy()
 
-    # vahekarniis iga korruse kohal
-    band = (sz > STOREY_M - 0.18) & (storey < STOREYS - 1)
-    rgb = np.where(band[..., None], rgb * 1.06, rgb)
-    h = np.where(band, 0.7, h)
-    # sokkel 0..0,55 m
-    plinth = z < 0.55
-    stone = 0.42 + 0.08 * big + 0.05 * (fine - 0.5)
-    rgb = np.where(plinth[..., None], np.stack([stone, stone * 0.98, stone * 0.95], -1), rgb)
-    h = np.where(plinth, 0.75, h)
+    if kind == "puit":  # horisontaalne laudis 18 cm, varjujoon iga laua all
+        board = np.mod(z, 0.18)
+        shade = np.where(board < 0.025, 0.72, 1.0 - 0.06 * (board / 0.18))
+        rgb = rgb * shade[..., None]
+        h = np.where(board < 0.025, 0.3, 0.55 + 0.2 * board / 0.18)
+        corner = np.abs(np.mod(x + 0.1, W) - 0.1) < 0.09
+        rgb = np.where(corner[..., None], np.array([0.93, 0.92, 0.88]), rgb)
+    elif kind == "paneel":  # paneelide vuugid
+        joint = (np.abs(bx) > bay / 2 - 0.03) | (sz < 0.03)
+        rgb = np.where(joint[..., None], rgb * 0.62, rgb)
+        h = np.where(joint, 0.2, h)
+    elif kind == "krohv":  # vahekarniis iga korruse kohal
+        band = (sz > storey - 0.18)
+        rgb = np.where(band[..., None], rgb * 1.05, rgb)
+        h = np.where(band, 0.7, h)
 
-    # aknad: 1,2 x 1,55 m, aknalaud 0,95 m; esimesel korrusel kõrgemal sokli tõttu
-    ww, wh, sill = 1.2, 1.55, 0.95
-    win = (np.abs(bx) < ww / 2) & (sz > sill) & (sz < sill + wh)
-    frame = win & ((np.abs(bx) > ww / 2 - 0.07) | (sz < sill + 0.07) | (sz > sill + wh - 0.07)
-                   | (np.abs(bx) < 0.035) | (np.abs(sz - (sill + wh * 0.68)) < 0.035))
+    if ground:
+        dirt = np.clip(1 - z / 2.0, 0, 1)[..., None] * 0.12
+        rgb = rgb * (1 - dirt)
+        ph = 0.45 if kind == "puit" else 0.55
+        plinth = z < ph
+        stone = 0.42 + 0.08 * big + 0.05 * (fine - 0.5)
+        rgb = np.where(plinth[..., None], np.stack([stone, stone * 0.98, stone * 0.95], -1), rgb)
+        h = np.where(plinth, 0.75, h)
+
+    # aknad
+    if kind == "kirik":
+        ww, wh, sill = 1.4, 4.0, 1.8
+        arc_c = sill + wh - ww / 2
+        win = (np.abs(bx) < ww / 2) & (sz > sill) & ((sz < arc_c) | (np.hypot(bx, sz - arc_c) < ww / 2))
+        frame = win & ((np.abs(bx) > ww / 2 - 0.1) | (sz < sill + 0.1) | (np.hypot(bx, sz - arc_c) > ww / 2 - 0.1) & (sz > arc_c)
+                       | (np.abs(bx) < 0.04) | (np.abs(np.mod(sz - sill, 0.8)) < 0.04))
+        frame_col = np.array([0.55, 0.5, 0.42])
+    else:
+        ww, wh, sill = {"krohv": (1.2, 1.55, 0.95), "puit": (1.0, 1.35, 0.85), "paneel": (1.5, 1.45, 0.85)}[kind]
+        if ground and kind == "krohv":
+            sill = 1.05
+        win = (np.abs(bx) < ww / 2) & (sz > sill) & (sz < sill + wh)
+        fw = 0.09 if kind == "puit" else 0.07
+        frame = win & ((np.abs(bx) > ww / 2 - fw) | (sz < sill + fw) | (sz > sill + wh - fw)
+                       | (np.abs(bx) < 0.035) | (np.abs(sz - (sill + wh * 0.68)) < 0.035))
+        frame_col = np.array([0.92, 0.91, 0.88]) if kind != "paneel" else np.array([0.62, 0.6, 0.56])
+    door = np.zeros_like(win)
+    if ground and kind in ("krohv", "puit", "paneel"):
+        dw, dh = (1.1, 2.3) if kind != "paneel" else (1.6, 2.2)
+        door = (bi == 1) & (np.abs(bx) < dw / 2) & (z > (0.35 if kind == "puit" else 0.15)) & (z < dh)
+        win = win & ~(bi == 1)
+        frame = frame & ~(bi == 1)
     glass_t = np.clip((sz - sill) / wh, 0, 1)
     glass = np.stack([0.16 + 0.18 * glass_t, 0.20 + 0.2 * glass_t, 0.24 + 0.22 * glass_t], -1)
-    glass *= (0.85 + 0.3 * _noise(n, n / 40, rng))[..., None]
+    glass *= (0.85 + 0.3 * _noise(n, n / 40, rng)[:nr])[..., None]
     rgb = np.where((win & ~frame)[..., None], glass, rgb)
-    rgb = np.where(frame[..., None], np.array([0.92, 0.91, 0.88]), rgb)
+    rgb = np.where(frame[..., None], frame_col, rgb)
     h = np.where(win & ~frame, 0.0, h)
     h = np.where(frame, 0.35, h)
-    # aknalaud
-    ledge = (np.abs(bx) < ww / 2 + 0.08) & (sz > sill - 0.06) & (sz <= sill)
-    rgb = np.where(ledge[..., None], rgb * 0.8, rgb)
-    h = np.where(ledge, 0.8, h)
+    if kind == "puit":  # aknapiirdelauad
+        trim = (np.abs(bx) < ww / 2 + 0.12) & (sz > sill - 0.12) & (sz < sill + wh + 0.18) & ~win
+        rgb = np.where(trim[..., None], np.array([0.93, 0.92, 0.88]), rgb)
+        h = np.where(trim, 0.7, h)
+    else:
+        ledge = (np.abs(bx) < ww / 2 + 0.08) & (sz > sill - 0.06) & (sz <= sill)
+        rgb = np.where(ledge[..., None], rgb * 0.8, rgb)
+        h = np.where(ledge, 0.8, h)
+    if door.any():
+        wood = 0.22 + 0.06 * big
+        rgb = np.where(door[..., None], np.stack([wood * 1.2, wood * 0.85, wood * 0.6], -1), rgb)
+        h = np.where(door, 0.25, h)
     return np.clip(rgb, 0, 1), _normal_from_height(h, 8.0)
 
 
-def facade_materials(tex_dir: Path, res: int) -> list[bpy.types.Material]:
+def facade_materials(tex_dir: Path, res: int) -> dict:
+    """{(tüüp, värvi nr): (esimese korruse materjal, ülemiste korruste materjal)}."""
     rng = np.random.default_rng(1227)
-    mats = []
-    for i, col in enumerate(PLASTER):
-        rgb, nrm = facade_texture(res, col, rng)
-        dif = save_png(f"fassaad_{i}_diffuse", rgb, tex_dir)
-        nor = save_png(f"fassaad_{i}_normal", nrm, tex_dir, non_color=True)
-        m = bpy.data.materials.get(f"fassaad_{i}") or bpy.data.materials.new(f"fassaad_{i}")
-        textured_material(m, dif, nor, 0.85)
-        mats.append(m)
-    return mats
+    out = {}
+    for kind, T in TYPES.items():
+        for ci, col in enumerate(T["colors"]):
+            pair = []
+            for ground in (True, False):
+                if kind == "kirik" and ground:
+                    continue
+                name = f"fassaad_{kind}_{ci}_{'all' if ground else 'yla'}"
+                rgb, nrm = facade_texture(kind, col, ground, res, rng)
+                dif = save_png(f"{name}_diffuse", rgb, tex_dir)
+                nor = save_png(f"{name}_normal", nrm, tex_dir, non_color=True)
+                m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+                textured_material(m, dif, nor, 0.85)
+                pair.append(m)
+            out[(kind, ci)] = (pair[0], pair[-1])
+    return out
+
+
+def classify(o, names: list[str], old_idx: np.ndarray) -> tuple[str, float, float]:
+    """(tüüp, zmin, kõrgus) hoone seinte ja katuse kuju järgi."""
+    me = o.data
+    mw = o.matrix_world
+    co = np.array([(mw @ v.co)[:] for v in me.vertices])
+    zmin, zmax = float(co[:, 2].min()), float(co[:, 2].max())
+    h = zmax - zmin
+    xy = co[:, :2] - co[:, :2].mean(0)
+    if len(xy) >= 3:
+        ev, vec = np.linalg.eigh(np.cov(xy.T))
+        proj = xy @ vec
+        ext = proj.max(0) - proj.min(0)
+        minor, major = float(ext.min()), float(ext.max())
+    else:
+        minor = major = 0.0
+    roof_a = flat_a = 0.0
+    for p in me.polygons:
+        mi = int(old_idx[p.index])
+        if mi < len(names) and names[mi].startswith(ROOF_MAT):
+            nz = abs((mw.to_3x3() @ p.normal).normalized().z)
+            roof_a += p.area
+            flat_a += p.area if nz > 0.97 else 0.0
+    flat = roof_a > 0 and flat_a / roof_a > 0.8
+    r = zlib.crc32(o.name.encode()) % 100
+    if h >= 20 and not flat and (h / max(minor, 1.0) > 1.6 or major < 30):
+        return "kirik", zmin, h
+    if h >= 12.0 and flat:
+        return "paneel", zmin, h
+    if h <= 9.0 and minor <= 13 and not flat and r < 65:
+        return "puit", zmin, h
+    return "krohv", zmin, h
 
 
 # --- ortofoto UV ---------------------------------------------------------------
@@ -150,46 +252,74 @@ def roof_material(img) -> bpy.types.Material:
     return m
 
 
-def dress_buildings(tex_dir: Path, res: int) -> int:
+def dress_buildings(tex_dir: Path, res: int) -> dict:
+    """Iga LOD2 hoone: tüüp -> esimene korrus + ülemised korrused (lõige korruse kõrgusel), katus ortolt."""
     buildings = [o for o in mesh_objects("MaRu") if not o.hide_render and any(
         s.material and s.material.name.startswith(WALL_MAT) for s in o.material_slots)]
     if not buildings:
-        return 0
+        return {}
     facades = facade_materials(tex_dir, res)
     om = ortho_mapping()
     roof = roof_material(om[0]) if om else None
-    W, H = BAYS * BAY_M, STOREYS * STOREY_M
+    counts: dict[str, int] = {}
     for o in buildings:
         me = o.data
         mw = o.matrix_world
         names = [s.material.name.split(".")[0] if s.material else "" for s in o.material_slots]
-        fac = facades[zlib.crc32(o.name.encode()) % len(facades)]
         old_idx = np.empty(len(me.polygons), dtype=np.int32)
         me.polygons.foreach_get("material_index", old_idx)
-        me.materials.clear()
-        me.materials.append(fac)
+        kind, zmin, h = classify(o, names, old_idx)
+        counts[kind] = counts.get(kind, 0) + 1
+        T = TYPES[kind]
+        crc = zlib.crc32(o.name.encode())
+        g_mat, u_mat = facades[(kind, crc % len(T["colors"]))]
+        W = T["bays"] * T["bay"]
+        storey = T["storey"]
+        Hu = storey * (2 if kind == "kirik" else UPPER_STOREYS)
+        u_off = (crc // 7 % T["bays"]) / T["bays"]
+        split = kind != "kirik" and h > storey * 1.3
+        cut = zmin + storey
+
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        if split:
+            inv = mw.inverted()
+            no = (mw.to_3x3().transposed() @ Vector((0, 0, 1))).normalized()
+            geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+            bmesh.ops.bisect_plane(bm, geom=geom, plane_co=inv @ Vector((0, 0, cut)), plane_no=no)
+        uvl = bm.loops.layers.uv.verify()
+        m3 = mw.to_3x3()
+        for f in bm.faces:
+            mi = f.material_index
+            kind_f = names[mi] if mi < len(names) else WALL_MAT
+            pts = [mw @ lp.vert.co for lp in f.loops]
+            if kind_f.startswith(ROOF_MAT) and roof:
+                f.material_index = 2
+                for lp, w in zip(f.loops, pts):
+                    u, v = np.array([w.x, w.y, 1.0]) @ om[1]
+                    lp[uvl].uv = (u, v)
+                continue
+            zc = sum(p.z for p in pts) / len(pts)
+            upper = split and zc > cut
+            f.material_index = 1 if upper or (kind == "kirik") else 0
+            nrm = m3 @ f.normal
+            t = Vector((-nrm.y, nrm.x, 0.0))
+            t = t.normalized() if t.length > 1e-6 else Vector((1, 0, 0))
+            for lp, w in zip(f.loops, pts):
+                u = (w.x * t.x + w.y * t.y) / W + u_off
+                v = (w.z - cut) / Hu if upper else ((w.z - zmin) / (Hu if kind == "kirik" else storey))
+                lp[uvl].uv = (u, v)
+        new_idx = np.array([f.material_index for f in bm.faces], dtype=np.int32)
+        bm.to_mesh(me)
+        bm.free()
+        me.materials.clear()  # nullib material_index'id, seepärast taastatakse need allpool
+        me.materials.append(g_mat)
+        me.materials.append(u_mat)
         if roof:
             me.materials.append(roof)
-        uvl = me.uv_layers.active or me.uv_layers.new(name="UVMap")
-        zmin = min((mw @ v.co).z for v in me.vertices)
-        for p in me.polygons:
-            mi = int(old_idx[p.index])
-            kind = names[mi] if mi < len(names) else WALL_MAT
-            loops = range(p.loop_start, p.loop_start + p.loop_total)
-            pts = [mw @ me.vertices[me.loops[li].vertex_index].co for li in loops]
-            if kind.startswith(ROOF_MAT) and roof:
-                p.material_index = 1
-                for li, w in zip(loops, pts):
-                    u, v = np.array([w.x, w.y, 1.0]) @ om[1]
-                    uvl.data[li].uv = (u, v)
-            else:
-                p.material_index = 0
-                nrm = (mw.to_3x3() @ p.normal)
-                t = Vector((-nrm.y, nrm.x, 0.0))
-                t = t.normalized() if t.length > 1e-6 else Vector((1, 0, 0))
-                for li, w in zip(loops, pts):
-                    uvl.data[li].uv = ((w.x * t.x + w.y * t.y) / W, (w.z - zmin) / H)
-    return len(buildings)
+        me.polygons.foreach_set("material_index", new_idx)
+        me.update()
+    return counts
 
 
 # --- puud ------------------------------------------------------------------------
@@ -340,8 +470,9 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--tex-res", type=int, default=1024)
     a = ap.parse_args(argv)
 
-    n = dress_buildings(a.textures, a.tex_res)
-    log(f"hooned: {n} (katused ortofotolt, fassaadid {len(PLASTER)} värvis)")
+    counts = dress_buildings(a.textures, a.tex_res)
+    log(f"hooned: {sum(counts.values())} (" + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+        + "; katused ortofotolt, esimene korrus eraldi)")
     trees_csv = a.out / "trees_local.csv"
     if trees_csv.exists():
         log(f"puud: {build_trees(trees_csv, a.textures)}")
