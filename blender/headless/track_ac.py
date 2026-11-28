@@ -9,7 +9,9 @@
 2. DTM surutakse teelindi alla (sõidutee + kõnnitee jalajälg -0,25 m, servast 3 m sujuv
    üleminek), et maapind ei paistaks läbi tee. Maastik nimetatakse 1GRASS_maastik.
 3. AC tühjad objektid kollektsiooni "AC" keskjoone järgi (teelint_keskjoon.csv):
-   AC_START_0, AC_PIT_0, AC_HOTLAP_START_0, AC_TIME_0_L/R. Y-telg sõidusuunas, Z üles.
+   AC_START_0..N, AC_PIT_0..N, AC_HOTLAP_START_0, AC_TIME_0_L/R. Y-telg sõidusuunas, Z üles.
+4. Nähtamatud põrkeseinad 1WALL_* kõnniteede taga (3 m kõrged), et autoga majja ei sõidaks.
+5. --ac-dir korral: ui/ui_track.json, ui/outline.png, map.png ja data/map.ini.
 """
 from __future__ import annotations
 
@@ -261,13 +263,20 @@ def add_empty(name: str, loc: Vector, fwd: Vector, col: bpy.types.Collection) ->
     return o
 
 
-def place_ac_objects(cl, start_s: float = 0.0) -> list[str]:
+def place_ac_objects(cl, start_s: float = 0.0, slots: int = 4) -> list[str]:
+    """Stardirivi (vasak/parem vaheldumisi, 8 m vahega), boksid stardi taga, kuumringi algus."""
     col = get_collection("AC")
     up = Vector((0, 0, 0.5))
     out = []
-    for name, s in (("AC_START_0", start_s), ("AC_PIT_0", start_s - 12.0), ("AC_HOTLAP_START_0", start_s - 150.0)):
+    spots = [("AC_HOTLAP_START_0", start_s - 150.0, 0.0)]
+    for i in range(slots):
+        lat = (-1.4 if i % 2 == 0 else 1.4)
+        spots.append((f"AC_START_{i}", start_s - 8.0 * i, lat))
+        spots.append((f"AC_PIT_{i}", start_s - 8.0 * slots - 10.0 - 8.0 * i, lat))
+    for name, s, lat in spots:
         p, d, _ = frame_at(cl, s)
-        add_empty(name, p + up, d, col)
+        side = d.cross(Vector((0, 0, 1))).normalized()
+        add_empty(name, p + side * lat + up, d, col)
         out.append(name)
     p, d, w = frame_at(cl, start_s + 5.0)
     side = d.cross(Vector((0, 0, 1))).normalized()  # paremale
@@ -277,6 +286,112 @@ def place_ac_objects(cl, start_s: float = 0.0) -> list[str]:
     return out + ["AC_TIME_0_L", "AC_TIME_0_R"]
 
 
+# --- põrkeseinad -------------------------------------------------------------------
+def build_walls(cl, behind_m: float = 2.6, height: float = 3.0, chunk: int = 100) -> int:
+    """1WALL_<pool>_<nr>: vertikaalne lint keskjoonest w/2 + behind_m kaugusel mõlemal pool."""
+    col = get_collection("Seinad")
+    mat = bpy.data.materials.get("sein_nahtamatu") or bpy.data.materials.new("sein_nahtamatu")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf:
+        bsdf.inputs["Alpha"].default_value = 0.0
+    for attr, val in (("surface_render_method", "BLENDED"), ("blend_method", "BLEND")):
+        try:
+            setattr(mat, attr, val)
+            break
+        except (AttributeError, TypeError):
+            continue
+    pts = []
+    for i in range(len(cl)):
+        p, d, w = frame_at(cl, cl[i][0])
+        pts.append((p, d.cross(Vector((0, 0, 1))).normalized(), w))
+    pts.append(pts[0])  # suletud ring
+    n = 0
+    for side_name, sign in (("P", 1.0), ("V", -1.0)):
+        for k, a in enumerate(range(0, len(pts) - 1, chunk)):
+            seg = pts[a:min(a + chunk + 1, len(pts))]
+            verts, faces = [], []
+            for j, (p, side, w) in enumerate(seg):
+                q = p + side * sign * (w / 2 + behind_m)
+                verts += [(q.x, q.y, q.z - 1.0), (q.x, q.y, q.z + height)]
+                if j:
+                    b = 2 * j
+                    faces.append((b - 2, b, b + 1, b - 1) if sign > 0 else (b - 2, b - 1, b + 1, b))
+            name = f"1WALL_{side_name}_{k:03d}"
+            old = bpy.data.objects.get(name)
+            if old:
+                bpy.data.objects.remove(old, do_unlink=True)
+            me = bpy.data.meshes.new(name)
+            me.from_pydata(verts, [], faces)
+            me.materials.append(mat)
+            ob = bpy.data.objects.new(name, me)
+            col.objects.link(ob)
+            n += 1
+    return n
+
+
+# --- AC ui ja minikaart --------------------------------------------------------------
+def write_ui(cl, ac_dir: Path, info: dict | None = None, margin: int = 20) -> None:
+    import json
+
+    xs = np.array([r[1] for r in cl])
+    ys = np.array([r[2] for r in cl])
+    length = cl[-1][0] + (cl[1][0] - cl[0][0])
+    widths = sorted({r[4] for r in cl})
+    area = 0.5 * float(np.sum(xs * np.roll(ys, -1) - np.roll(xs, -1) * ys))  # >0: vastupäeva
+    ui = {
+        "name": "Rakvere vanalinn",
+        "description": "Rakvere vanalinna ring: Tallinna, Kreutzwaldi, Vallikraavi, Tõusu ja graniitsillutisega Pikk tänav. "
+                       "Geomeetria Maa- ja Ruumiameti DTM, LiDAR, LOD2 ja ortofoto põhjal.",
+        "tags": ["street", "city", "estonia", "circuit"],
+        "geotags": ["59.3466 N", "26.3557 E"],
+        "country": "Estonia",
+        "city": "Rakvere",
+        "length": f"{length:.0f}",
+        "width": f"{widths[0]:.0f}-{widths[-1]:.0f}",
+        "pitboxes": "4",
+        "run": "counter-clockwise" if area > 0 else "clockwise",
+        "author": "Rakvere simulaator",
+        "version": "0.2",
+    }
+    ui.update(info or {})
+    (ac_dir / "ui").mkdir(parents=True, exist_ok=True)
+    (ac_dir / "data").mkdir(parents=True, exist_ok=True)
+    (ac_dir / "ui" / "ui_track.json").write_text(json.dumps(ui, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # map.png 1 px = 1 m. AC maailm (FBX Y üles, -Z ette): X = x, Z = -y.
+    w = int(np.ceil(xs.max() - xs.min())) + 2 * margin
+    h = int(np.ceil(ys.max() - ys.min())) + 2 * margin
+    xo, zo = -xs.min() + margin, ys.max() + margin
+    px, pz = xs + xo, -ys + zo
+    for name, size, thick in (("map.png", (w, h), 3.0), ("ui/outline.png", (w, h), 4.0)):
+        img = np.zeros((size[1], size[0], 4), dtype=np.float32)
+        loop_x = np.append(px, px[0])
+        loop_z = np.append(pz, pz[0])
+        for a in range(len(loop_x) - 1):
+            seg = max(2, int(np.hypot(loop_x[a + 1] - loop_x[a], loop_z[a + 1] - loop_z[a]) * 2))
+            for t in np.linspace(0, 1, seg):
+                cx = loop_x[a] + t * (loop_x[a + 1] - loop_x[a])
+                cz = loop_z[a] + t * (loop_z[a + 1] - loop_z[a])
+                r0, r1 = int(cz - thick), int(cz + thick) + 1
+                c0, c1 = int(cx - thick), int(cx + thick) + 1
+                yy, xx = np.mgrid[max(r0, 0):min(r1, size[1]), max(c0, 0):min(c1, size[0])]
+                m = (xx - cx) ** 2 + (yy - cz) ** 2 <= thick ** 2
+                img[yy[m], xx[m]] = 1.0
+        ib = bpy.data.images.new(name.replace("/", "_"), size[0], size[1], alpha=True)
+        ib.pixels.foreach_set(img[::-1].ravel())
+        ib.filepath_raw = str(ac_dir / name)
+        ib.file_format = "PNG"
+        ib.save()
+        bpy.data.images.remove(ib)
+    (ac_dir / "data" / "map.ini").write_text(
+        "[PARAMETERS]\n"
+        f"WIDTH={w}\nHEIGHT={h}\nMARGIN={margin}\nSCALE_FACTOR=1\n"
+        f"X_OFFSET={xo:.2f}\nZ_OFFSET={zo:.2f}\nDRAWING_SIZE=10\n",
+        encoding="utf-8",
+    )
+
+
 def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(prog="track_ac.py")
     ap.add_argument("--out", required=True, type=Path, help="torustiku out/ kaust (teelint_keskjoon.csv)")
@@ -284,6 +399,7 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--save", required=True, type=Path)
     ap.add_argument("--tex-res", type=int, default=1024)
     ap.add_argument("--start-s", type=float, default=0.0, help="stardijoon keskjoone kaugusel (m)")
+    ap.add_argument("--ac-dir", type=Path, help="AC väljundkaust (ui/, map.png, data/map.ini)")
     a = ap.parse_args(argv)
 
     mats = make_materials(a.textures, a.tex_res)
@@ -302,6 +418,10 @@ def main(argv: list[str]) -> None:
     if csv_path.exists():
         cl = load_centerline(csv_path)
         log(f"AC objektid: {', '.join(place_ac_objects(cl, a.start_s))}")
+        log(f"põrkeseinad: {build_walls(cl)} objekti (1WALL_*)")
+        if a.ac_dir:
+            write_ui(cl, a.ac_dir)
+            log(f"AC ui ja minikaart -> {a.ac_dir}")
     else:
         log(f"{csv_path.name} puudub, AC tühjad objektid jäävad lisamata")
     save(a.save)

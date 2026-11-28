@@ -1,0 +1,354 @@
+"""Linna välimus ilma fotodeta: katused ortofotolt, seintele krohv + aknad, puud LiDAR-ist.
+
+    blender -b rakvere.blend -P blender/headless/dress_city.py -- --out <torustiku out> \
+        --textures <kaust> --save rakvere.blend [--tex-res 1024]
+
+* LOD2 hooned (MaRu, materjal LOD2_Sein), mida küpsetus pole peitnud:
+  - katused (LOD2_Katus) saavad UV ortofoto järgi (sama pilt mis DTM-il, UV-teisendus
+    leitakse DTM-i tippudest) -> materjal ``katus_orto``;
+  - seinad saavad korduva fassaadi (4 akent x 4 korrust = 12 x 12,8 m, sokkel all),
+    6 värvivarianti hoone nime järgi -> ``fassaad_0..5``.
+* Puud: out/trees_local.csv (x, y, z, h, r) -> üks mesh ``Puud/puud`` (tüvi + võra),
+  välja jäetakse puud, mille tüvi on tee peal või hoone sees.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import math
+import sys
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import bpy  # noqa: E402
+import numpy as np  # noqa: E402
+from mathutils import Vector  # noqa: E402
+from mathutils.bvhtree import BVHTree  # noqa: E402
+
+from _common import get_collection, log, mesh_objects, save, script_args  # noqa: E402
+from track_ac import _noise, _normal_from_height, save_png, textured_material  # noqa: E402
+
+WALL_MAT, ROOF_MAT, BASE_MAT = "LOD2_Sein", "LOD2_Katus", "LOD2_Pohi"
+BAY_M, STOREY_M, BAYS, STOREYS = 3.0, 3.2, 4, 4
+PLASTER = [  # sRGB
+    (0.88, 0.79, 0.58),  # ooker
+    (0.93, 0.89, 0.76),  # kreem
+    (0.87, 0.87, 0.85),  # valkjashall
+    (0.86, 0.72, 0.64),  # roosakas
+    (0.76, 0.81, 0.73),  # kahvaturoheline
+    (0.80, 0.74, 0.66),  # beež
+]
+
+
+# --- fassaaditekstuur -----------------------------------------------------------
+def facade_texture(n: int, color, rng) -> tuple[np.ndarray, np.ndarray]:
+    """n x n pilt, mis katab BAYS x STOREYS akent; pildi alumine serv = maapind."""
+    W, H = BAYS * BAY_M, STOREYS * STOREY_M
+    yy, xx = np.mgrid[0:n, 0:n]
+    x = (xx + 0.5) / n * W            # m vasakult
+    z = (n - 1 - yy + 0.5) / n * H    # m maapinnast (pildi rida 0 = ülaserv)
+    bx = np.mod(x, BAY_M) - BAY_M / 2
+    sz = np.mod(z, STOREY_M)
+    storey = (z // STOREY_M).astype(int)
+
+    big = _noise(n, n / 12, rng)
+    fine = rng.random((n, n))
+    base = np.array(color)[None, None, :] * (0.94 + 0.08 * big[..., None] + 0.03 * (fine[..., None] - 0.5))
+    dirt = np.clip(1 - z / 2.5, 0, 1)[..., None] * 0.12
+    rgb = base * (1 - dirt)
+    h = 0.5 + 0.1 * big
+
+    # vahekarniis iga korruse kohal
+    band = (sz > STOREY_M - 0.18) & (storey < STOREYS - 1)
+    rgb = np.where(band[..., None], rgb * 1.06, rgb)
+    h = np.where(band, 0.7, h)
+    # sokkel 0..0,55 m
+    plinth = z < 0.55
+    stone = 0.42 + 0.08 * big + 0.05 * (fine - 0.5)
+    rgb = np.where(plinth[..., None], np.stack([stone, stone * 0.98, stone * 0.95], -1), rgb)
+    h = np.where(plinth, 0.75, h)
+
+    # aknad: 1,2 x 1,55 m, aknalaud 0,95 m; esimesel korrusel kõrgemal sokli tõttu
+    ww, wh, sill = 1.2, 1.55, 0.95
+    win = (np.abs(bx) < ww / 2) & (sz > sill) & (sz < sill + wh)
+    frame = win & ((np.abs(bx) > ww / 2 - 0.07) | (sz < sill + 0.07) | (sz > sill + wh - 0.07)
+                   | (np.abs(bx) < 0.035) | (np.abs(sz - (sill + wh * 0.68)) < 0.035))
+    glass_t = np.clip((sz - sill) / wh, 0, 1)
+    glass = np.stack([0.16 + 0.18 * glass_t, 0.20 + 0.2 * glass_t, 0.24 + 0.22 * glass_t], -1)
+    glass *= (0.85 + 0.3 * _noise(n, n / 40, rng))[..., None]
+    rgb = np.where((win & ~frame)[..., None], glass, rgb)
+    rgb = np.where(frame[..., None], np.array([0.92, 0.91, 0.88]), rgb)
+    h = np.where(win & ~frame, 0.0, h)
+    h = np.where(frame, 0.35, h)
+    # aknalaud
+    ledge = (np.abs(bx) < ww / 2 + 0.08) & (sz > sill - 0.06) & (sz <= sill)
+    rgb = np.where(ledge[..., None], rgb * 0.8, rgb)
+    h = np.where(ledge, 0.8, h)
+    return np.clip(rgb, 0, 1), _normal_from_height(h, 8.0)
+
+
+def facade_materials(tex_dir: Path, res: int) -> list[bpy.types.Material]:
+    rng = np.random.default_rng(1227)
+    mats = []
+    for i, col in enumerate(PLASTER):
+        rgb, nrm = facade_texture(res, col, rng)
+        dif = save_png(f"fassaad_{i}_diffuse", rgb, tex_dir)
+        nor = save_png(f"fassaad_{i}_normal", nrm, tex_dir, non_color=True)
+        m = bpy.data.materials.get(f"fassaad_{i}") or bpy.data.materials.new(f"fassaad_{i}")
+        textured_material(m, dif, nor, 0.85)
+        mats.append(m)
+    return mats
+
+
+# --- ortofoto UV ---------------------------------------------------------------
+def ortho_mapping():
+    """(pilt, a, b) nii, et uv = a @ [x, y, 1] DTM-i tippude järgi (vähimruudud)."""
+    dtm = next((o for o in mesh_objects("MaRu") if "DTM" in o.name.upper() or "MAASTIK" in o.name.upper()), None)
+    if dtm is None or not dtm.data.uv_layers:
+        return None
+    img = None
+    for slot in dtm.material_slots:
+        if slot.material and slot.material.use_nodes:
+            img = next((nd.image for nd in slot.material.node_tree.nodes if nd.type == "TEX_IMAGE" and nd.image), None)
+            if img:
+                break
+    if img is None:
+        return None
+    me = dtm.data
+    nl = len(me.loops)
+    step = max(1, nl // 20000)
+    lv = np.empty(nl, dtype=np.int64)
+    me.loops.foreach_get("vertex_index", lv)
+    uv = np.empty(nl * 2)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    uv = uv.reshape(nl, 2)[::step]
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)[lv[::step]]
+    mw = np.array(dtm.matrix_world)
+    co = co @ mw[:3, :3].T + mw[:3, 3]
+    A = np.column_stack([co[:, 0], co[:, 1], np.ones(len(co))])
+    coef, *_ = np.linalg.lstsq(A, uv, rcond=None)  # [3, 2]
+    return img, coef
+
+
+def roof_material(img) -> bpy.types.Material:
+    m = bpy.data.materials.get("katus_orto") or bpy.data.materials.new("katus_orto")
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    bsdf.inputs["Roughness"].default_value = 0.8
+    return m
+
+
+def dress_buildings(tex_dir: Path, res: int) -> int:
+    buildings = [o for o in mesh_objects("MaRu") if not o.hide_render and any(
+        s.material and s.material.name.startswith(WALL_MAT) for s in o.material_slots)]
+    if not buildings:
+        return 0
+    facades = facade_materials(tex_dir, res)
+    om = ortho_mapping()
+    roof = roof_material(om[0]) if om else None
+    W, H = BAYS * BAY_M, STOREYS * STOREY_M
+    for o in buildings:
+        me = o.data
+        mw = o.matrix_world
+        names = [s.material.name.split(".")[0] if s.material else "" for s in o.material_slots]
+        fac = facades[zlib.crc32(o.name.encode()) % len(facades)]
+        old_idx = np.empty(len(me.polygons), dtype=np.int32)
+        me.polygons.foreach_get("material_index", old_idx)
+        me.materials.clear()
+        me.materials.append(fac)
+        if roof:
+            me.materials.append(roof)
+        uvl = me.uv_layers.active or me.uv_layers.new(name="UVMap")
+        zmin = min((mw @ v.co).z for v in me.vertices)
+        for p in me.polygons:
+            mi = int(old_idx[p.index])
+            kind = names[mi] if mi < len(names) else WALL_MAT
+            loops = range(p.loop_start, p.loop_start + p.loop_total)
+            pts = [mw @ me.vertices[me.loops[li].vertex_index].co for li in loops]
+            if kind.startswith(ROOF_MAT) and roof:
+                p.material_index = 1
+                for li, w in zip(loops, pts):
+                    u, v = np.array([w.x, w.y, 1.0]) @ om[1]
+                    uvl.data[li].uv = (u, v)
+            else:
+                p.material_index = 0
+                nrm = (mw.to_3x3() @ p.normal)
+                t = Vector((-nrm.y, nrm.x, 0.0))
+                t = t.normalized() if t.length > 1e-6 else Vector((1, 0, 0))
+                for li, w in zip(loops, pts):
+                    uvl.data[li].uv = ((w.x * t.x + w.y * t.y) / W, (w.z - zmin) / H)
+    return len(buildings)
+
+
+# --- puud ------------------------------------------------------------------------
+def _icosphere():
+    t = (1 + 5 ** 0.5) / 2
+    v = [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t), (0, -1, -t), (0, 1, -t),
+         (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]
+    f = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2),
+         (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11),
+         (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+    v = [np.array(p) / np.linalg.norm(p) for p in v]
+    cache = {}
+
+    def mid(a, b):
+        k = (min(a, b), max(a, b))
+        if k not in cache:
+            m = v[a] + v[b]
+            v.append(m / np.linalg.norm(m))
+            cache[k] = len(v) - 1
+        return cache[k]
+
+    f2 = []
+    for a, b, c in f:
+        ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+        f2 += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+    return np.array(v), np.array(f2)
+
+
+def tree_materials(tex_dir: Path) -> tuple[bpy.types.Material, bpy.types.Material]:
+    rng = np.random.default_rng(77)
+    n = 256
+    leaf = _noise(n, 3, rng)
+    clump = _noise(n, 18, rng)
+    g = 0.22 + 0.22 * leaf + 0.12 * clump
+    rgb = np.stack([g * 0.62, g * 0.85, g * 0.42], -1)
+    dif = save_png("puu_vora_diffuse", rgb, tex_dir)
+    nor = save_png("puu_vora_normal", _normal_from_height(leaf + clump, 4.0), tex_dir, non_color=True)
+    crown = bpy.data.materials.get("puu_vora") or bpy.data.materials.new("puu_vora")
+    textured_material(crown, dif, nor, 0.9)
+    bark = _noise(n, 2, rng)
+    b = 0.25 + 0.12 * bark
+    dif = save_png("puu_tyvi_diffuse", np.stack([b * 1.0, b * 0.9, b * 0.8], -1), tex_dir)
+    nor = save_png("puu_tyvi_normal", _normal_from_height(bark, 3.0), tex_dir, non_color=True)
+    trunk = bpy.data.materials.get("puu_tyvi") or bpy.data.materials.new("puu_tyvi")
+    textured_material(trunk, dif, nor, 0.95)
+    return trunk, crown
+
+
+def _bvh(objs) -> BVHTree | None:
+    verts, polys = [], []
+    for o in objs:
+        mw = o.matrix_world
+        base = len(verts)
+        verts += [mw @ v.co for v in o.data.vertices]
+        polys += [[base + i for i in p.vertices] for p in o.data.polygons]
+    return BVHTree.FromPolygons(verts, polys) if polys else None
+
+
+def build_trees(csv_path: Path, tex_dir: Path, road_clear_m: float = 1.0) -> int:
+    rows = []
+    with open(csv_path, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            rows.append(tuple(float(r[k]) for k in ("x", "y", "z", "h", "r")))
+    if not rows:
+        return 0
+    road = _bvh(mesh_objects("Rada"))
+    bldg = _bvh([o for o in mesh_objects("MaRu") if not o.hide_render and "DTM" not in o.name.upper()
+                 and "MAASTIK" not in o.name.upper() and len(o.data.polygons) > 0])
+    up, down = Vector((0, 0, 1)), Vector((0, 0, -1))
+    keep = []
+    for x, y, z, h, r in rows:
+        base = Vector((x, y, z))
+        if road:
+            hit = road.ray_cast(base + up * 20, down, 40)
+            near, *_ = road.find_nearest(base, road_clear_m + 6)
+            if hit[0] is not None or (near is not None and math.hypot(near.x - x, near.y - y) < road_clear_m):
+                continue
+        if bldg:
+            hit = bldg.ray_cast(base + up * 0.3, up, 60)
+            if hit[0] is not None:
+                continue
+        keep.append((x, y, z, h, r))
+    if not keep:
+        return 0
+
+    sv, sf = _icosphere()
+    rng = np.random.default_rng(5)
+    nsv = len(sv)
+    seg = 6
+    ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+    V, F, M, UV = [], [], [], []
+    off = 0
+    for x, y, z, h, r in keep:
+        # tüvi: kuusnurkne prisma maapinnast võrani
+        tr = 0.08 + 0.012 * h
+        top = 0.45 * h
+        ring0 = np.column_stack([x + tr * np.cos(ang), y + tr * np.sin(ang), np.full(seg, z - 0.3)])
+        ring1 = np.column_stack([x + tr * 0.7 * np.cos(ang), y + tr * 0.7 * np.sin(ang), np.full(seg, z + top)])
+        V.append(np.vstack([ring0, ring1]))
+        for i in range(seg):
+            j = (i + 1) % seg
+            F.append([off + i, off + j, off + seg + j, off + seg + i])
+            M.append(0)
+            UV.append([(i / seg, 0), ((i + 1) / seg, 0), ((i + 1) / seg, top / 2), (i / seg, top / 2)])
+        off += 2 * seg
+        # võra: moonutatud ellipsoid
+        cz = z + 0.35 * h + 0.65 * h / 2
+        rz = 0.65 * h / 2
+        jitter = 1 + 0.18 * (rng.random(nsv) - 0.5)
+        pts = sv * jitter[:, None] * np.array([r, r * (0.85 + 0.3 * rng.random()), rz]) + np.array([x, y, cz])
+        V.append(pts)
+        for a, b, c in sf:
+            F.append([off + a, off + b, off + c])
+            M.append(1)
+            uvs = []
+            for k in (a, b, c):
+                px, py, pz = sv[k]
+                uvs.append((0.5 + math.atan2(py, px) / (2 * math.pi), 0.5 + pz * 0.5))
+            UV.append(uvs)
+        off += nsv
+    V = np.vstack(V)
+    col = get_collection("Puud")
+    old = bpy.data.objects.get("puud")
+    if old:
+        bpy.data.objects.remove(old, do_unlink=True)
+    me = bpy.data.meshes.new("puud")
+    me.from_pydata(V.tolist(), [], F)
+    trunk, crown = tree_materials(tex_dir)
+    me.materials.append(trunk)
+    me.materials.append(crown)
+    me.polygons.foreach_set("material_index", np.array(M, dtype=np.int32))
+    uvl = me.uv_layers.new(name="UVMap")
+    flat = [uv for face in UV for uv in face]
+    uvl.data.foreach_set("uv", np.array(flat, dtype=np.float32).ravel())
+    for p in me.polygons:
+        p.use_smooth = p.material_index == 1
+    me.update()
+    ob = bpy.data.objects.new("puud", me)
+    col.objects.link(ob)
+    return len(keep)
+
+
+def main(argv: list[str]) -> None:
+    ap = argparse.ArgumentParser(prog="dress_city.py")
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--textures", required=True, type=Path)
+    ap.add_argument("--save", required=True, type=Path)
+    ap.add_argument("--tex-res", type=int, default=1024)
+    a = ap.parse_args(argv)
+
+    n = dress_buildings(a.textures, a.tex_res)
+    log(f"hooned: {n} (katused ortofotolt, fassaadid {len(PLASTER)} värvis)")
+    trees_csv = a.out / "trees_local.csv"
+    if trees_csv.exists():
+        log(f"puud: {build_trees(trees_csv, a.textures)}")
+    else:
+        log("trees_local.csv puudub, puid ei lisa")
+    save(a.save)
+
+
+if __name__ == "__main__":
+    main(script_args())

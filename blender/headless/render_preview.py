@@ -127,8 +127,8 @@ def tidy_materials() -> None:
 
 def hide_non_render() -> None:
     for o in bpy.data.objects:
-        if o.type == "MESH" and len(o.data.polygons) == 0:  # LiDAR punktipilv
-            o.hide_render = True
+        if o.type == "MESH" and (len(o.data.polygons) == 0 or o.name.startswith("1WALL")):
+            o.hide_render = True  # LiDAR punktipilv, nähtamatud põrkeseinad
     col = bpy.data.collections.get("HeroHigh")
     if col:
         col.hide_render = True

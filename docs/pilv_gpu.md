@@ -185,6 +185,11 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac
   nimetatakse `1GRASS_maastik`, kollektsiooni **AC** tulevad `AC_START_0`, `AC_PIT_0`,
   `AC_HOTLAP_START_0`, `AC_TIME_0_L/R` (keskjoone algusest, Y-telg sõidusuunas).
   Ilma hero-objektideta jääb bake lihtsalt vahele.
+  Lisaks: nähtamatud põrkeseinad `1WALL_*` (kollektsioon **Seinad**, kõnnitee taga),
+  4 stardi- ja boksikohta ning `ac/ui/ui_track.json`, `ac/ui/outline.png`, `ac/map.png`, `ac/data/map.ini`.
+* **city** (`dress_city.py`, pärast bake'i): nähtavate LOD2 hoonete katused saavad ortofoto,
+  seinad korduva krohvi + aknaridade tekstuuri (6 värvi); `out/trees_local.csv` (torustik leiab
+  puud LiDAR-ist) -> kollektsioon **Puud**, välja jäetakse puud tee peal ja hoonetes.
 
 * `--hero` võtab fotogrammeetria tulemused: `*_2dgs.ply` läheb kollektsiooni **HeroHigh**
   (küpsetuse allikas, ei ekspordita), `*_25k.ply` kollektsiooni **Hero**.
@@ -193,7 +198,7 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac
   `KATUS_<nimi>`. Algsed LOD2 hooned peidetakse. EMIT režiim: valgus ei küpseta sisse.
   Kohad, kuhu fotodelt infot pole (hoovid), saavad neutraalse halli.
 * Valikud: `--bake-res 4096`, `--cage 0.5` (kiire ulatus seinast, m; suurenda, kui joondus on ebatäpne),
-  `--steps build,track,bake,export,render`, `--export Rada,MaRu,Fassaadid,Hero,AC`.
+  `--steps build,track,bake,city,export,render`, `--export Rada,MaRu,Puud,Seinad,Fassaadid,Hero,AC`.
 * Eksport tükeldab liiga suured meshid (DTM) 100 m ruutudeks (`--tile`) ja paneb `ac/data/surfaces.ini` kõrvale.
 * `ac/kontroll.txt` märgib AC probleemid: mesh > 65 535 tipu, valesti nimetatud sõidetavad pinnad, puuduv materjal.
 

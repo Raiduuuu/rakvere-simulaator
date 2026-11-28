@@ -13,8 +13,8 @@
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 P() { jq_get "$RK_JOB_JSON" "params.$1" "$2"; }
-HERO=$(P hero ""); STEPS=$(P steps build,track,bake,export,render); RES=$(P bake_res 4096)
-CAGE=$(P cage 0.5); EXPORT=$(P export Rada,MaRu,Fassaadid,Hero,AC)
+HERO=$(P hero ""); STEPS=$(P steps build,track,bake,city,export,render); RES=$(P bake_res 4096)
+CAGE=$(P cage 0.5); EXPORT=$(P export Rada,MaRu,Puud,Seinad,Fassaadid,Hero,AC)
 PRES=$(P preview_res 1920x1080); PSAMP=$(P preview_samples 96)
 
 BL=$RK_SW/blender/blender
@@ -58,12 +58,17 @@ fi
 if [[ $STEPS == *track* ]]; then
   log "Blender: rada (teepinnad, maastik tee alla, AC objektid)"
   "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/track_ac.py" -- \
-    --out "$OUTDIR" --textures "$RK_OUT/textures" --save "$BLEND"
+    --out "$OUTDIR" --textures "$RK_OUT/textures" --ac-dir "$RK_OUT/ac" --save "$BLEND"
 fi
 if [[ $STEPS == *bake* ]]; then
   log "Blender: fassaadide küpsetus ($RES px, kiir $CAGE m)"
   "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/bake_facades.py" -- \
     --res "$RES" --cage "$CAGE" --textures "$RK_OUT/textures" --save "$BLEND"
+fi
+if [[ $STEPS == *city* ]]; then
+  log "Blender: linn (katused ortofotolt, fassaadid, puud)"
+  "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/dress_city.py" -- \
+    --out "$OUTDIR" --textures "$RK_OUT/textures" --save "$BLEND"
 fi
 if [[ $STEPS == *export* ]]; then
   log "Blender: AC eksport ($EXPORT)"
@@ -77,6 +82,9 @@ if [[ $STEPS == *render* ]]; then
     "$BL" -b "$BLEND" --python-exit-code 1 -P "$HB/render_preview.py" -- \
       --out "$RK_OUT/eelvaated" --route "$ROUTE" --origin "$RK_ROOT/repo/origin.json" \
       --res "$PRES" --samples "$PSAMP"
+    if [ -f "$RK_OUT/eelvaated/01_ylevaade.png" ] && [ -d "$RK_OUT/ac" ]; then
+      mkdir -p "$RK_OUT/ac/ui" && cp "$RK_OUT/eelvaated/01_ylevaade.png" "$RK_OUT/ac/ui/preview.png"
+    fi
   else
     log "eelvaated vahele: $ROUTE puudub"
   fi

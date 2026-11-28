@@ -3,7 +3,7 @@
 Käsud (tavaliselt selles järjekorras):
 
   route     trass OSM-ist, ala piirid, origin.json (lukustatakse)
-  prepare   MaRu lehed raw/ alt -> out/ (DTM, orto, LiDAR, LOD2)
+  prepare   MaRu lehed raw/ alt -> out/ (DTM, orto, LiDAR, LOD2, puud LiDAR-ist)
   ribbon    teelint DTM-i põhjal
   all       kõik ülaltoodu
   osm-fetch värskenda data/osm/route_ways.json Overpassist
@@ -14,7 +14,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import lidar, lod2, rasters, ribbon
+from . import lidar, lod2, rasters, ribbon, trees
 from .coords import Origin, load_origin, origin_from_points, save_origin_once
 from .route import Route, build_route, fetch_osm_ways, load_osm_ways
 
@@ -107,7 +107,10 @@ def cmd_prepare(prj: Project, dtm_res: float = 1.0, dtm_stride: int = 1, ply_eve
     if dtm:
         rasters.export_dtm_obj(dtm, o, out / "dtm_local.obj", stride=dtm_stride, uv_bounds=uv_bounds, texture_name=tex)
 
-    lidar.process_laz_tiles(prj.tiles("lidar", ("*.laz", "*.las")), o, bb, out, ground_only=True, ply_every=ply_every)
+    laz = prj.tiles("lidar", ("*.laz", "*.las"))
+    lidar.process_laz_tiles(laz, o, bb, out, ground_only=True, ply_every=ply_every)
+    if laz and dtm:
+        trees.export_trees(laz, bb, o, rasters.HeightSampler(dtm), out / "trees_local.csv")
 
     gml = prj.tiles("lod2", ("*.gml", "*.xml"))
     objs = prj.tiles("lod2", ("*.obj",))

@@ -205,3 +205,36 @@ def test_ortho_merge_ycbcr_jpeg_source(tmp_path):
     with rasterio.open(out) as s:
         assert s.count == 3 and s.dtypes[0] == "uint8"
         assert abs(s.bounds.left - 633050) < 0.5 and abs(s.bounds.right - 633150) < 0.5
+
+
+# --- puud LiDAR-ist ---------------------------------------------------------------
+def test_trees_from_lidar(tmp_path):
+    from rakvere import trees
+
+    rng = np.random.default_rng(1)
+    flat = lambda e, n: np.full(np.shape(e), 80.0)  # noqa: E731
+    pts = []
+    # kaks puud: 12 m (raadius ~4) ja 7 m (raadius ~2,5); üks maja (klass 6), maapind
+    for (ce, cn, h, r) in ((633810.0, 6581040.0, 12.0, 4.0), (633835.0, 6581060.0, 7.0, 2.5)):
+        k = 4000
+        a = rng.uniform(0, 2 * np.pi, k)
+        d = r * np.sqrt(rng.uniform(0, 1, k))
+        dome = h - (h * 0.4) * (d / r) ** 2
+        pts.append((ce + d * np.cos(a), cn + d * np.sin(a), 80.0 + dome, np.full(k, 5)))
+    me, mn = np.meshgrid(np.arange(633850.0, 633860.0, 0.5), np.arange(6581020.0, 6581030.0, 0.5))
+    pts.append((me.ravel(), mn.ravel(), np.full(me.size, 89.0), np.full(me.size, 6)))
+    ge, gn = np.meshgrid(np.arange(633800.0, 633870.0, 1.0), np.arange(6581000.0, 6581080.0, 1.0))
+    pts.append((ge.ravel(), gn.ravel(), np.full(ge.size, 80.0), np.full(ge.size, 2)))
+    e, n, z, c = (np.concatenate(v) for v in zip(*pts))
+    _write_laz(tmp_path / "a.laz", e, n, z, c)
+
+    n_trees = trees.export_trees([tmp_path / "a.laz"], (633800, 6581000, 633870, 6581080), ORIGIN, flat,
+                                 tmp_path / "trees_local.csv")
+    rows = np.loadtxt(tmp_path / "trees_local.csv", delimiter=",", skiprows=1, ndmin=2)
+    assert n_trees == 2 == len(rows), rows
+    rows = rows[np.argsort(-rows[:, 3])]
+    big, small = rows
+    assert abs(big[0] - (633810 - ORIGIN.x0_easting)) < 1.5 and abs(big[1] - (6581040 - ORIGIN.y0_northing)) < 1.5
+    assert 11.0 < big[3] <= 12.1 and 2.5 <= big[4] <= 5.5
+    assert 6.0 < small[3] <= 7.1 and small[4] < big[4]
+    assert abs(big[2] - 0.0) < 1e-6  # maapind 80 m = Z0

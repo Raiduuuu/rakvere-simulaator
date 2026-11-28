@@ -136,3 +136,75 @@ def test_track_export_split(tmp_path):
     assert "LIIGA SUUR" not in rep and "PUUDUB" not in rep, rep
     assert (res / "ac" / "data" / "surfaces.ini").exists()
     assert (res / "ac" / "MaRu.fbx").stat().st_size > 100_000
+
+
+def test_city_dress_trees_walls_ui(tmp_path):
+    import build_scene
+    import dress_city
+    import export_ac
+    import track_ac
+
+    _fixture(tmp_path)  # LOD2 hooned bldg_1 (0..10, 0..8) ja bldg_far, tee y -5..-2
+    out = tmp_path / "out"
+    # DTM 40 x 30 m koos ortofotoga (punane pilt)
+    bpy.ops.wm.read_homefile(use_empty=True)
+    img = bpy.data.images.new("orto", 16, 16)
+    img.pixels.foreach_set(np.tile([1.0, 0.0, 0.0, 1.0], 256).astype(np.float32))
+    img.filepath_raw = str(out / "orto_clip.png")
+    img.file_format = "PNG"
+    img.save()
+    lines = ["mtllib dtm_local.mtl", "o MaRu_DTM", "usemtl MaRu_Ortofoto"]
+    nx, ny = 41, 31
+    lines += [f"v {i - 20} {j - 15} -0.2" for j in range(ny) for i in range(nx)]
+    lines += [f"vt {i / (nx - 1)} {j / (ny - 1)}" for j in range(ny) for i in range(nx)]
+    for j in range(ny - 1):
+        for i in range(nx - 1):
+            a = j * nx + i + 1
+            q = (a, a + 1, a + nx + 1, a + nx)
+            lines.append("f " + " ".join(f"{k}/{k}" for k in q))
+    (out / "dtm_local.obj").write_text("\n".join(lines) + "\n")
+    (out / "dtm_local.mtl").write_text("newmtl MaRu_Ortofoto\nKd 1 1 1\nmap_Kd orto_clip.png\n")
+    (out / "trees_local.csv").write_text("x,y,z,h,r\n-15,10,0,10,3\n5,-3.5,0,8,2\n5,4,0,8,2\n")
+    with open(out / "teelint_keskjoon.csv", "w") as f:
+        f.write("s_m,x,y,z_raw,z,grade_pct,width_m,surface,street\n")
+        pts = [(-5 + t, -3.5) for t in range(21)] + [(15, -3.5 + t) for t in range(1, 21)]
+        pts += [(15 - t, 16.5) for t in range(1, 21)] + [(-5, 16.5 - t) for t in range(1, 20)]
+        for k, (x, y) in enumerate(pts):
+            f.write(f"{k},{x},{y},0,0,0,3,ASPHALT,T\n")
+
+    res = tmp_path / "res"
+    blend = res / "rakvere.blend"
+    build_scene.main(["--out", str(out), "--save", str(blend)])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    track_ac.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend), "--tex-res", "64",
+                   "--ac-dir", str(res / "ac")])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+    dress_city.main(["--out", str(out), "--textures", str(res / "tex"), "--save", str(blend), "--tex-res", "128"])
+    bpy.ops.wm.open_mainfile(filepath=str(blend))
+
+    b = bpy.data.objects["bldg_1"]
+    mats = [s.material.name for s in b.material_slots]
+    assert mats[0].startswith("fassaad_") and mats[1] == "katus_orto"
+    roof = [p for p in b.data.polygons if p.material_index == 1]
+    assert len(roof) == 1  # LOD2_Katus
+    uv = b.data.uv_layers.active.data
+    u, v = uv[roof[0].loop_start].uv  # katuse nurk (0, 0) -> DTM UV (20/40, 15/30)
+    assert abs(u - 0.5) < 0.01 and abs(v - 0.5) < 0.01, (u, v)
+    assert (res / "tex" / "fassaad_0_diffuse.png").exists()
+
+    trees = bpy.data.objects["puud"]
+    # 3 puud: üks tee peal ja üks hoones jäetakse välja
+    n_crowns = sum(1 for p in trees.data.polygons if p.material_index == 1)
+    assert n_crowns == 80, n_crowns
+
+    walls = [o.name for o in bpy.data.collections["Seinad"].objects]
+    assert walls and all(w.startswith("1WALL_") for w in walls)
+    for name in ("AC_START_0", "AC_START_3", "AC_PIT_3", "AC_HOTLAP_START_0"):
+        assert name in bpy.data.objects
+    ui = (res / "ac" / "ui" / "ui_track.json").read_text(encoding="utf-8")
+    assert '"length": "80"' in ui and '"run": "counter-clockwise"' in ui, ui
+    assert (res / "ac" / "map.png").exists() and "X_OFFSET" in (res / "ac" / "data" / "map.ini").read_text()
+
+    export_ac.main(["--out", str(res / "ac")])
+    rep = (res / "ac" / "kontroll.txt").read_text(encoding="utf-8")
+    assert "Puud" in rep and "Seinad" in rep, rep
