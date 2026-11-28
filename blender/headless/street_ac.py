@@ -492,8 +492,8 @@ def crossing_stations(cl: Centerline, osm: dict) -> list[float]:
 def lamp(mb, base: Vector, toward: Vector, old_town: bool) -> None:
     t = Vector((toward.x, toward.y, 0)).normalized()
     if old_town:  # ajaloolise laterna stiilis, 4,2 m
-        mb.cyl(base, 0.09, 0.5, "metall_tume", 8, 0.07)
-        mb.cyl(base + UP * 0.5, 0.055, 3.2, "metall_tume", 8, 0.045)
+        mb.cyl(base, 0.075, 0.45, "metall_tume", 8, 0.055)
+        mb.cyl(base + UP * 0.45, 0.042, 3.25, "metall_tume", 8, 0.035)
         top = base + UP * 3.7
         mb.cyl(top, 0.12, 0.08, "metall_tume", 6)
         mb.cyl(top + UP * 0.08, 0.16, 0.42, "lamp_klaas", 6, 0.22)

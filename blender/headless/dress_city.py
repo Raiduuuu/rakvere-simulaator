@@ -49,16 +49,17 @@ CHURCH = [(0.94, 0.93, 0.90)]
 UPPER_STOREYS = 3
 # tüüp: laius (m) akna kohta, korruse kõrgus, akende arv tekstuuril, värvid
 TYPES = {
-    "krohv": dict(bay=3.0, storey=3.2, bays=4, colors=PLASTER),
-    "puit": dict(bay=2.6, storey=2.9, bays=4, colors=WOOD),
-    "paneel": dict(bay=3.0, storey=2.8, bays=4, colors=PANEL),
+    "krohv": dict(bay=4.2, storey=3.2, bays=3, colors=PLASTER),
+    "puit": dict(bay=3.6, storey=2.9, bays=3, colors=WOOD),
+    "paneel": dict(bay=3.3, storey=2.8, bays=4, colors=PANEL),
     "kirik": dict(bay=5.0, storey=7.0, bays=2, colors=CHURCH),
 }
 
 
 # --- fassaaditekstuurid -----------------------------------------------------------
-def facade_texture(kind: str, color, ground: bool, n: int, rng) -> tuple[np.ndarray, np.ndarray]:
+def facade_texture(kind: str, color, ground: bool, n: int, rng, blank: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Fassaaditekstuur. ground=True: üks korrus (n x n/4, sokkel + uks), muidu UPPER_STOREYS korrust (n x n).
+    blank=True: külg-/tagasein ilma akende ja usteta (ainult krohv/laudis, sokkel, määrdumine).
 
     Pildi rida 0 = ülaserv; u kordub horisontaalselt (laius = bays * bay)."""
     T = TYPES[kind]
@@ -106,6 +107,14 @@ def facade_texture(kind: str, color, ground: bool, n: int, rng) -> tuple[np.ndar
         rgb = np.where(plinth[..., None], np.stack([stone, stone * 0.98, stone * 0.95], -1), rgb)
         h = np.where(plinth, 0.75, h)
 
+    # ilmastik: vihmajäljed (vertikaalsed triibud) ja laigulised krohviparandused
+    streak = _noise(n, n / 60, rng)[0]  # üks rida -> veergude kaupa
+    streak = np.clip((streak - 0.55) * 3, 0, 1)[None, :] * np.clip(1 - sz / storey, 0.3, 1)
+    patch = np.clip((_noise(n, n / 10, rng)[:nr] - 0.62) * 4, 0, 1)
+    rgb = rgb * (1 - 0.10 * streak[..., None]) * (1 - 0.06 * patch[..., None])
+    if blank:
+        return np.clip(rgb, 0, 1), _normal_from_height(h, 8.0)
+
     # aknad
     if kind == "kirik":
         ww, wh, sill = 1.4, 4.0, 1.8
@@ -132,6 +141,14 @@ def facade_texture(kind: str, color, ground: bool, n: int, rng) -> tuple[np.ndar
     glass_t = np.clip((sz - sill) / wh, 0, 1)
     glass = np.stack([0.16 + 0.18 * glass_t, 0.20 + 0.2 * glass_t, 0.24 + 0.22 * glass_t], -1)
     glass *= (0.85 + 0.3 * _noise(n, n / 40, rng)[:nr])[..., None]
+    # akna kaupa: osal kardin (hele, ülaosas), osal tume tuba, osal taeva peegeldus
+    wid = bi * 7 + (z // storey).astype(int)
+    look = rng.random(int(wid.max()) + 1)[wid]
+    curtain = (look < 0.35) & (glass_t > 0.55 - 0.3 * look)
+    cur_col = np.array([0.80, 0.77, 0.70]) * (0.85 + 0.3 * rng.random(int(wid.max()) + 1)[wid])[..., None]
+    glass = np.where(curtain[..., None], cur_col * 0.75, glass)
+    glass = np.where(((look > 0.8) & ~curtain)[..., None], glass * 0.55, glass)
+    glass = np.where(((look > 0.6) & (look <= 0.8))[..., None], glass * 1.25 + 0.05, glass)
     rgb = np.where((win & ~frame)[..., None], glass, rgb)
     rgb = np.where(frame[..., None], frame_col, rgb)
     h = np.where(win & ~frame, 0.0, h)
@@ -152,24 +169,42 @@ def facade_texture(kind: str, color, ground: bool, n: int, rng) -> tuple[np.ndar
 
 
 def facade_materials(tex_dir: Path, res: int) -> dict:
-    """{(tüüp, värvi nr): (esimese korruse materjal, ülemiste korruste materjal)}."""
+    """{(tüüp, värvi nr): (esimene korrus, ülemised korrused, esimene aknata, ülemised aknata)}."""
     rng = np.random.default_rng(1227)
     out = {}
     for kind, T in TYPES.items():
         for ci, col in enumerate(T["colors"]):
-            pair = []
-            for ground in (True, False):
-                if kind == "kirik" and ground:
-                    continue
-                name = f"fassaad_{kind}_{ci}_{'all' if ground else 'yla'}"
-                rgb, nrm = facade_texture(kind, col, ground, res, rng)
-                dif = save_png(f"{name}_diffuse", rgb, tex_dir)
-                nor = save_png(f"{name}_normal", nrm, tex_dir, non_color=True)
-                m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-                textured_material(m, dif, nor, 0.85)
-                pair.append(m)
-            out[(kind, ci)] = (pair[0], pair[-1])
+            mats = []
+            for blank in (False, True):
+                for ground in (True, False):
+                    if kind == "kirik" and (ground or blank):
+                        continue
+                    name = f"fassaad_{kind}_{ci}_{'all' if ground else 'yla'}{'_pime' if blank else ''}"
+                    r = max(64, res // 2) if blank else res  # aknata sein: vähem detaili
+                    rgb, nrm = facade_texture(kind, col, ground, r, rng, blank=blank)
+                    dif = save_png(f"{name}_diffuse", rgb, tex_dir)
+                    nor = save_png(f"{name}_normal", nrm, tex_dir, non_color=True)
+                    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+                    textured_material(m, dif, nor, 0.85)
+                    mats.append(m)
+            if kind == "kirik":
+                mats = mats * 4
+            out[(kind, ci)] = tuple(mats[:4])
     return out
+
+
+def windowed(center: Vector, normal: Vector, width: float, seed: int, road) -> bool:
+    """Kas seinal on aknad: raja poole vaatav sein alati; muu sein 40 % tõenäosusega, kitsas (< 4 m) mitte."""
+    if road is not None:
+        near, *_ = road.find_nearest(center, 30.0)
+        if near is not None:
+            d = near - center
+            d.z = 0
+            if d.length < 1e-3 or normal.dot(d.normalized()) > 0.3:
+                return True
+    if width < 4.0:
+        return False
+    return (seed % 100) < 40
 
 
 def classify(o, names: list[str], old_idx: np.ndarray) -> tuple[str, float, float]:
@@ -259,6 +294,7 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
     if not buildings:
         return {}
     facades = facade_materials(tex_dir, res)
+    road = _bvh(mesh_objects("Rada"))
     om = ortho_mapping()
     roof = roof_material(om[0]) if om else None
     counts: dict[str, int] = {}
@@ -272,7 +308,7 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
         counts[kind] = counts.get(kind, 0) + 1
         T = TYPES[kind]
         crc = zlib.crc32(o.name.encode())
-        g_mat, u_mat = facades[(kind, crc % len(T["colors"]))]
+        g_mat, u_mat, gb_mat, ub_mat = facades[(kind, crc % len(T["colors"]))]
         W = T["bays"] * T["bay"]
         storey = T["storey"]
         Hu = storey * (2 if kind == "kirik" else UPPER_STOREYS)
@@ -289,6 +325,23 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
             bmesh.ops.bisect_plane(bm, geom=geom, plane_co=inv @ Vector((0, 0, cut)), plane_no=no)
         uvl = bm.loops.layers.uv.verify()
         m3 = mw.to_3x3()
+        # aknad/pime sein: otsus seina (normaali suuna) kaupa, mõlemal korrusel sama
+        wall_win: dict[tuple, bool] = {}
+        for f in bm.faces:
+            mi = f.material_index
+            if (names[mi] if mi < len(names) else WALL_MAT).startswith(ROOF_MAT):
+                continue
+            nrm = (m3 @ f.normal).normalized()
+            if abs(nrm.z) > 0.7:
+                continue
+            key = (round(math.degrees(math.atan2(nrm.y, nrm.x)) / 5),)
+            pts = [mw @ lp.vert.co for lp in f.loops]
+            c = sum(pts, Vector()) / len(pts)
+            xs = [p.x * -nrm.y + p.y * nrm.x for p in pts]
+            prev = wall_win.get(key)
+            w = max(xs) - min(xs)
+            if prev is None or (not prev and windowed(c, nrm, w, crc + key[0] * 31, road)):
+                wall_win[key] = windowed(c, nrm, w, zlib.crc32(f"{o.name}{key}".encode()), road)
         for f in bm.faces:
             mi = f.material_index
             kind_f = names[mi] if mi < len(names) else WALL_MAT
@@ -303,6 +356,11 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
             upper = split and zc > cut
             f.material_index = 1 if upper or (kind == "kirik") else 0
             nrm = m3 @ f.normal
+            nn = nrm.normalized()
+            if abs(nn.z) <= 0.7 and kind != "kirik":
+                key = (round(math.degrees(math.atan2(nn.y, nn.x)) / 5),)
+                if not wall_win.get(key, True):
+                    f.material_index += 3  # 3 = esimene korrus aknata, 4 = ülemised aknata
             t = Vector((-nrm.y, nrm.x, 0.0))
             t = t.normalized() if t.length > 1e-6 else Vector((1, 0, 0))
             for lp, w in zip(f.loops, pts):
@@ -313,17 +371,15 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
         bm.to_mesh(me)
         bm.free()
         me.materials.clear()  # nullib material_index'id, seepärast taastatakse need allpool
-        me.materials.append(g_mat)
-        me.materials.append(u_mat)
-        if roof:
-            me.materials.append(roof)
+        for m in (g_mat, u_mat, roof or u_mat, gb_mat, ub_mat):
+            me.materials.append(m)
         me.polygons.foreach_set("material_index", new_idx)
         me.update()
     return counts
 
 
 # --- puud ------------------------------------------------------------------------
-def _icosphere():
+def _icosphere(subdiv: bool = True):
     t = (1 + 5 ** 0.5) / 2
     v = [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t), (0, -1, -t), (0, 1, -t),
          (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]
@@ -331,6 +387,8 @@ def _icosphere():
          (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11),
          (6, 2, 10), (8, 6, 7), (9, 8, 1)]
     v = [np.array(p) / np.linalg.norm(p) for p in v]
+    if not subdiv:
+        return np.array(v), np.array(f)
     cache = {}
 
     def mid(a, b):
@@ -352,11 +410,17 @@ def tree_materials(tex_dir: Path) -> tuple[bpy.types.Material, bpy.types.Materia
     rng = np.random.default_rng(77)
     n = 256
     leaf = _noise(n, 3, rng)
+    fine = _noise(n, 1, rng)
     clump = _noise(n, 18, rng)
-    g = 0.22 + 0.22 * leaf + 0.12 * clump
-    rgb = np.stack([g * 0.62, g * 0.85, g * 0.42], -1)
+    # lehekobarad: heledad tipud, tumedad vahed (sügavus), alumine pool varjus (UV v = võra kõrgus)
+    gaps = _noise(n, 6, rng)
+    holes = np.clip((gaps - 0.5) * 3.5, 0, 1)  # tumedad lõhed lehekobarate vahel
+    g = (0.2 + 0.18 * leaf + 0.14 * clump + 0.1 * fine) * (1 - 0.6 * holes)
+    shade = np.linspace(1.08, 0.5, n)[:, None]  # rida 0 = võra ülaosa
+    g = g * shade
+    rgb = np.stack([g * 0.6, g * 0.86, g * 0.38], -1)
     dif = save_png("puu_vora_diffuse", rgb, tex_dir)
-    nor = save_png("puu_vora_normal", _normal_from_height(leaf + clump, 4.0), tex_dir, non_color=True)
+    nor = save_png("puu_vora_normal", _normal_from_height(leaf + clump - holes, 4.0), tex_dir, non_color=True)
     crown = bpy.data.materials.get("puu_vora") or bpy.data.materials.new("puu_vora")
     textured_material(crown, dif, nor, 0.9)
     bark = _noise(n, 2, rng)
@@ -406,8 +470,8 @@ def build_trees(csv_path: Path, tex_dir: Path, road_clear_m: float = 1.0) -> int
         return 0
 
     sv, sf = _icosphere()
+    sv0, sf0 = _icosphere(subdiv=False)  # väikesed kõrvalkobarad: 20 kolmnurka (polüarv ~1800 puu juures)
     rng = np.random.default_rng(5)
-    nsv = len(sv)
     seg = 6
     ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
     V, F, M, UV = [], [], [], []
@@ -425,21 +489,29 @@ def build_trees(csv_path: Path, tex_dir: Path, road_clear_m: float = 1.0) -> int
             M.append(0)
             UV.append([(i / seg, 0), ((i + 1) / seg, 0), ((i + 1) / seg, top / 2), (i / seg, top / 2)])
         off += 2 * seg
-        # võra: moonutatud ellipsoid
+        # võra: põhikobar + 2-4 väiksemat kobarat ümber selle (lehtpuu ebaühtlane siluett)
         cz = z + 0.35 * h + 0.65 * h / 2
         rz = 0.65 * h / 2
-        jitter = 1 + 0.18 * (rng.random(nsv) - 0.5)
-        pts = sv * jitter[:, None] * np.array([r, r * (0.85 + 0.3 * rng.random()), rz]) + np.array([x, y, cz])
-        V.append(pts)
-        for a, b, c in sf:
-            F.append([off + a, off + b, off + c])
-            M.append(1)
-            uvs = []
-            for k in (a, b, c):
-                px, py, pz = sv[k]
-                uvs.append((0.5 + math.atan2(py, px) / (2 * math.pi), 0.5 + pz * 0.5))
-            UV.append(uvs)
-        off += nsv
+        clumps = [(np.zeros(3), np.array([r, r * (0.85 + 0.3 * rng.random()), rz]) * 0.82)]
+        for _ in range(int(rng.integers(2, 5)) if r > 1.2 else 0):
+            az = rng.random() * 2 * np.pi
+            el = 0.15 + 0.85 * rng.random()  # pigem ülemises pooles
+            d = np.array([np.cos(az) * r * 0.55, np.sin(az) * r * 0.55, (el - 0.35) * rz * 0.9])
+            clumps.append((d, np.array([r, r, rz]) * (0.42 + 0.2 * rng.random())))
+        for ci, (d, scale) in enumerate(clumps):
+            cv, cf = (sv, sf) if ci == 0 else (sv0, sf0)
+            jitter = 1 + 0.22 * (rng.random(len(cv)) - 0.5)
+            pts = cv * jitter[:, None] * scale + np.array([x, y, cz]) + d
+            V.append(pts)
+            for a, b, c in cf:
+                F.append([off + a, off + b, off + c])
+                M.append(1)
+                uvs = []
+                for k in (a, b, c):
+                    px, py, pz = cv[k]
+                    uvs.append((0.5 + math.atan2(py, px) / (2 * math.pi), 0.5 + pz * 0.5))
+                UV.append(uvs)
+            off += len(cv)
     V = np.vstack(V)
     col = get_collection("Puud")
     old = bpy.data.objects.get("puud")

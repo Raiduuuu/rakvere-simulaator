@@ -190,9 +190,12 @@ def setup_material(mat, tex_dir: Path) -> str:
     emit_col = list(_inp(bsdf, "Emission Color", "Emission", default=(0, 0, 0, 1)))[:3]
     emit_str = float(_inp(bsdf, "Emission Strength", default=1.0))
     emis = [_srgb(c) * emit_str * 4.0 for c in emit_col] if max(emit_col) > 0 else [0.0, 0.0, 0.0]
+    # ortofoto (maapind, katused) on päikesevalgusega pildistatud ja aprillikuu kuiv rohi on hele:
+    # sama valgustus kui fassaadidel teeb AC-s maapinna peaaegu valgeks -> tumedam ja vähem päikest
+    photo = "orto" in Path(diffuse[0].image.name).stem.lower() or "ortofoto" in mat.name.lower()
     props = {
-        "ksAmbient": 0.45,
-        "ksDiffuse": 0.45,
+        "ksAmbient": 0.3 if photo else 0.45,
+        "ksDiffuse": 0.22 if photo else 0.45,
         "ksSpecular": round(min(0.35, 0.02 + 0.3 * gloss * gloss + 0.15 * metal), 3),
         "ksSpecularEXP": round(4 + 60 * gloss * gloss, 1),
         "ksEmissive": emis,

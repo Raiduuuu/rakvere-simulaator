@@ -188,12 +188,17 @@ def test_city_dress_trees_walls_ui(tmp_path):
     assert mats[1].endswith("_yla") and mats[2] == "katus_orto", mats
     idx = [p.material_index for p in b.data.polygons]
     assert idx.count(2) == 1  # LOD2_Katus
-    assert idx.count(0) >= 4 and idx.count(1) >= 4, idx  # seinad lõigatud 3,2 m kõrgusel
+    # 3/4 = sama fassaad ilma akendeta (külg- ja tagaseinad); tänava poole jääv sein on aknaga
+    assert mats[3] == mats[0] + "_pime" and mats[4] == mats[1] + "_pime", mats
+    ground = sum(idx.count(i) for i in (0, 3))
+    upper = sum(idx.count(i) for i in (1, 4))
+    assert ground >= 4 and upper >= 4, idx  # seinad lõigatud 3,2 m kõrgusel
+    assert idx.count(1) >= 1 and idx.count(4) >= 1, idx  # nii aknaga kui pimedaid seinu
     for p in b.data.polygons:
         zc = sum((b.matrix_world @ b.data.vertices[i].co).z for i in p.vertices) / len(p.vertices)
-        if p.material_index == 1:
+        if p.material_index in (1, 4):
             assert zc > 3.2
-        elif p.material_index == 0 and abs(p.normal.z) < 0.5:
+        elif p.material_index in (0, 3) and abs(p.normal.z) < 0.5:
             assert zc < 3.2
     roof = next(p for p in b.data.polygons if p.material_index == 2)
     uv = b.data.uv_layers.active.data
@@ -203,13 +208,13 @@ def test_city_dress_trees_walls_ui(tmp_path):
             u, v = uv[li].uv
             assert abs(u - 0.5) < 0.01 and abs(v - 0.5) < 0.01, (u, v)
     for name in ("fassaad_krohv_0_all", "fassaad_krohv_0_yla", "fassaad_puit_0_all", "fassaad_paneel_1_yla",
-                 "fassaad_kirik_0_yla"):
+                 "fassaad_kirik_0_yla", "fassaad_krohv_0_yla_pime"):
         assert (res / "tex" / f"{name}_diffuse.png").exists(), name
 
     trees = bpy.data.objects["puud"]
     # 3 puud: üks tee peal ja üks hoones jäetakse välja
     n_crowns = sum(1 for p in trees.data.polygons if p.material_index == 1)
-    assert n_crowns == 80, n_crowns
+    assert n_crowns in (80 + 2 * 20, 80 + 3 * 20, 80 + 4 * 20), n_crowns  # põhikobar + 2-4 väikest (r = 3 m)
 
     walls = [o.name for o in bpy.data.collections["Seinad"].objects]
     assert walls and all(w.startswith("1WALL_") for w in walls)
