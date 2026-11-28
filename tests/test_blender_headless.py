@@ -185,7 +185,7 @@ def test_city_dress_trees_walls_ui(tmp_path):
     b = bpy.data.objects["bldg_1"]  # 9 m, lame katus -> krohvitud kivimaja
     mats = [s.material.name for s in b.material_slots]
     assert mats[0].startswith("fassaad_krohv_") and mats[0].endswith("_all"), mats
-    assert mats[1].endswith("_yla") and mats[2] == "katus_orto", mats
+    assert mats[1].endswith("_yla") and mats[2].startswith("katus_bituumen_"), mats  # lame katus
     idx = [p.material_index for p in b.data.polygons]
     assert idx.count(2) == 1  # LOD2_Katus
     # 3/4 = sama fassaad ilma akendeta (külg- ja tagaseinad); tänava poole jääv sein on aknaga
@@ -202,13 +202,16 @@ def test_city_dress_trees_walls_ui(tmp_path):
             assert zc < 3.2
     roof = next(p for p in b.data.polygons if p.material_index == 2)
     uv = b.data.uv_layers.active.data
-    for li in range(roof.loop_start, roof.loop_start + roof.loop_total):
+    for li in range(roof.loop_start, roof.loop_start + roof.loop_total):  # lame katus: UV = (x, y) / 4 m
         w = b.matrix_world @ b.data.vertices[b.data.loops[li].vertex_index].co
-        if abs(w.x) < 1e-6 and abs(w.y) < 1e-6:  # katuse nurk (0, 0) -> DTM UV (20/40, 15/30)
-            u, v = uv[li].uv
-            assert abs(u - 0.5) < 0.01 and abs(v - 0.5) < 0.01, (u, v)
+        u, v = uv[li].uv
+        assert abs(u - w.x / dress_city.ROOF_TILE_M) < 1e-3 and abs(v - w.y / dress_city.ROOF_TILE_M) < 1e-3
+    others = [o for o in bpy.data.objects if o.name.startswith("bldg_") and o.name != "bldg_1"]
+    sloped = [o.material_slots[2].material.name for o in others if len(o.material_slots) > 2]
+    assert sloped and all(n.startswith("katus_") and "bituumen" not in n for n in sloped), sloped
     for name in ("fassaad_krohv_0_all", "fassaad_krohv_0_yla", "fassaad_puit_0_all", "fassaad_paneel_1_yla",
-                 "fassaad_kirik_0_yla", "fassaad_krohv_0_yla_pime"):
+                 "fassaad_kirik_0_yla", "fassaad_krohv_0_yla_pime",
+                 "katus_kivi_0", "katus_plekk_1", "katus_eterniit_0", "katus_bituumen_0"):
         assert (res / "tex" / f"{name}_diffuse.png").exists(), name
 
     trees = bpy.data.objects["puud"]

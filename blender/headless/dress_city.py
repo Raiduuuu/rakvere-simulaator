@@ -1,11 +1,12 @@
-"""Linna välimus ilma fotodeta: katused ortofotolt, seintele krohv + aknad, puud LiDAR-ist.
+"""Linna välimus ilma fotodeta: katused (kivi/plekk/eterniit/bituumen), seintele krohv + aknad, puud LiDAR-ist.
 
     blender -b rakvere.blend -P blender/headless/dress_city.py -- --out <torustiku out> \
         --textures <kaust> --save rakvere.blend [--tex-res 1024]
 
 * LOD2 hooned (MaRu, materjal LOD2_Sein), mida küpsetus pole peitnud:
-  - katused (LOD2_Katus) saavad UV ortofoto järgi (sama pilt mis DTM-il, UV-teisendus
-    leitakse DTM-i tippudest) -> materjal ``katus_orto``;
+  - katused (LOD2_Katus või iga ülespoole vaatav kaldpind): protseduuriline kivi-, plekk-,
+    eterniit- või (lamekatusel) bituumenkatus, juhuslik hoone nime järgi -> ``katus_<tüüp>_<nr>``,
+    UV piki räästast ja mööda kallet (ROOF_TILE_M);
   - hoone tüüp kuju järgi: kirik/torn (kõrge, kitsas, kaldkatus), paneelmaja (>= 12 m, lame
     katus), puitmaja (<= 9 m, kitsas, kaldkatus; ~2/3 neist), muidu krohvitud kivimaja;
   - seinad lõigatakse esimese korruse kõrguselt: all sokkel + uks + aknad
@@ -240,51 +241,94 @@ def classify(o, names: list[str], old_idx: np.ndarray) -> tuple[str, float, floa
     return "krohv", zmin, h
 
 
-# --- ortofoto UV ---------------------------------------------------------------
-def ortho_mapping():
-    """(pilt, a, b) nii, et uv = a @ [x, y, 1] DTM-i tippude järgi (vähimruudud)."""
-    dtm = next((o for o in mesh_objects("MaRu") if "DTM" in o.name.upper() or "MAASTIK" in o.name.upper()), None)
-    if dtm is None or not dtm.data.uv_layers:
-        return None
-    img = None
-    for slot in dtm.material_slots:
-        if slot.material and slot.material.use_nodes:
-            img = next((nd.image for nd in slot.material.node_tree.nodes if nd.type == "TEX_IMAGE" and nd.image), None)
-            if img:
-                break
-    if img is None:
-        return None
-    me = dtm.data
-    nl = len(me.loops)
-    step = max(1, nl // 20000)
-    lv = np.empty(nl, dtype=np.int64)
-    me.loops.foreach_get("vertex_index", lv)
-    uv = np.empty(nl * 2)
-    me.uv_layers.active.data.foreach_get("uv", uv)
-    uv = uv.reshape(nl, 2)[::step]
-    co = np.empty(len(me.vertices) * 3)
-    me.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)[lv[::step]]
-    mw = np.array(dtm.matrix_world)
-    co = co @ mw[:3, :3].T + mw[:3, 3]
-    A = np.column_stack([co[:, 0], co[:, 1], np.ones(len(co))])
-    coef, *_ = np.linalg.lstsq(A, uv, rcond=None)  # [3, 2]
-    return img, coef
+# --- katused ----------------------------------------------------------------------
+ROOF_TILE_M = 4.0  # katusetekstuuri üks kordus (m)
+# katusetüüp: värvid (sRGB). Kivi- ja plekk-katus kõige levinumad, eterniit vanematel majadel.
+ROOFS = {
+    "kivi": [(0.60, 0.27, 0.18), (0.50, 0.24, 0.17), (0.66, 0.36, 0.24)],
+    "plekk": [(0.30, 0.31, 0.32), (0.24, 0.37, 0.30), (0.44, 0.19, 0.15), (0.16, 0.16, 0.17)],
+    "eterniit": [(0.58, 0.58, 0.55), (0.50, 0.50, 0.48)],
+    "bituumen": [(0.24, 0.24, 0.25)],
+}
 
 
-def roof_material(img) -> bpy.types.Material:
-    m = bpy.data.materials.get("katus_orto") or bpy.data.materials.new("katus_orto")
-    m.use_nodes = True
-    nt = m.node_tree
-    nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = img
-    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-    bsdf.inputs["Roughness"].default_value = 0.8
-    return m
+def roof_texture(kind: str, color, n: int, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Katusetekstuur (n x n = ROOF_TILE_M x ROOF_TILE_M). u = piki räästast, v = mööda kallet üles."""
+    px = n / ROOF_TILE_M  # pikslit meetris
+    yy, xx = np.mgrid[0:n, 0:n].astype(float)
+    dirt = _noise(n, n / 40, rng)
+    fine = _noise(n, 1.5, rng)
+    col = np.array(color, dtype=float)
+    if kind == "kivi":  # kivikatus: read 0,33 m, kivid 0,25 m nihkega, iga rea alumine serv varjus
+        rh, tw = 0.33 * px, 0.25 * px
+        row = np.floor(yy / rh)
+        fy = (yy % rh) / rh
+        col_i = np.floor((xx + (row % 2) * tw / 2) / tw)
+        fx = ((xx + (row % 2) * tw / 2) % tw) / tw
+        tile_rng = np.random.default_rng(int(rng.integers(1 << 30)))
+        jit = tile_rng.uniform(0.82, 1.12, size=(int(row.max()) + 2, int(col_i.max()) + 2))[row.astype(int), col_i.astype(int)]
+        height = np.sin(np.pi * fx) * 0.5 + fy * 0.6  # kumer kivi, rea alaserv kõrgem (kattub)
+        shade = 0.62 + 0.38 * np.clip(fy * 1.6, 0, 1)  # ülemise rea vari
+        shade *= 0.85 + 0.15 * np.sin(np.pi * fx)
+        g = jit * shade * (0.9 + 0.1 * fine)
+    elif kind == "plekk":  # valtsplekk: püstvaltsid iga 0,5 m mööda kallet
+        sw = 0.5 * px
+        fx = (xx % sw) / sw
+        seam = np.exp(-((fx - 0.03) / 0.03) ** 2) + np.exp(-((fx - 1.03) / 0.03) ** 2)
+        height = seam
+        g = (0.9 + 0.3 * seam - 0.28 * np.exp(-((fx - 0.1) / 0.05) ** 2)) * (0.95 + 0.05 * fine)  # valts + vari
+        g *= 0.93 + 0.1 * _noise(n, n / 8, rng)[:, :1].repeat(n, 1).T  # kerge laineline peegeldus
+    elif kind == "eterniit":  # laineline eterniit, laine 0,18 m
+        wl = 0.18 * px
+        wave = np.sin(2 * np.pi * xx / wl)
+        height = wave * 0.5 + 0.5
+        g = (0.84 + 0.16 * wave) * (0.9 + 0.1 * fine)
+        rows = (yy % (1.2 * px)) < 2  # plaatide ülekate iga 1,2 m
+        g = np.where(rows, g * 0.75, g)
+        lichen = np.clip((_noise(n, 6, rng) - 0.72) * 5, 0, 1)  # samblikulaigud
+        g = g * (1 - 0.25 * lichen)
+    else:  # bituumen: rullid 1 m, liiv
+        height = fine
+        g = 0.85 + 0.2 * fine
+        g = np.where((xx % px) < 2, g * 0.8, g)
+    g = g * (0.82 + 0.3 * dirt)  # määrdumine ja pleekimine
+    rgb = np.clip(col[None, None, :] * g[..., None], 0, 1)
+    if kind in ("kivi", "eterniit"):  # sammal räästa pool
+        moss = np.clip((_noise(n, 10, rng) - 0.7) * 4, 0, 1)[..., None] * 0.35
+        rgb = rgb * (1 - moss) + np.array([0.32, 0.36, 0.2]) * moss
+    return rgb, _normal_from_height(height, 3.0 if kind != "bituumen" else 1.0)
+
+
+def roof_materials(tex_dir: Path, res: int) -> dict[str, list[bpy.types.Material]]:
+    """{katusetüüp: [materjal iga värvi kohta]} -> katus_<tüüp>_<nr>."""
+    rng = np.random.default_rng(4242)
+    out: dict[str, list] = {}
+    n = max(64, res // 2)
+    for kind, colors in ROOFS.items():
+        out[kind] = []
+        for ci, col in enumerate(colors):
+            name = f"katus_{kind}_{ci}"
+            rgb, nrm = roof_texture(kind, col, n, rng)
+            dif = save_png(f"{name}_diffuse", rgb, tex_dir)
+            nor = save_png(f"{name}_normal", nrm, tex_dir, non_color=True)
+            m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+            textured_material(m, dif, nor, 0.45 if kind == "plekk" else 0.85)
+            out[kind].append(m)
+    return out
+
+
+def pick_roof(kind: str, flat: bool, crc: int) -> tuple[str, int]:
+    """Katusetüüp hoone tüübi ja kuju järgi; juhuslik, aga sama hoone saab alati sama katuse."""
+    r = (crc >> 8) % 100
+    if flat:
+        t = "bituumen"
+    elif kind == "kirik":
+        t = "plekk"
+    elif kind == "puit":
+        t = "plekk" if r < 45 else ("eterniit" if r < 75 else "kivi")
+    else:
+        t = "kivi" if r < 50 else ("plekk" if r < 85 else "eterniit")
+    return t, (crc >> 16) % len(ROOFS[t])
 
 
 def dress_buildings(tex_dir: Path, res: int) -> dict:
@@ -295,9 +339,9 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
         return {}
     facades = facade_materials(tex_dir, res)
     road = _bvh(mesh_objects("Rada"))
-    om = ortho_mapping()
-    roof = roof_material(om[0]) if om else None
+    roofs = roof_materials(tex_dir, res)
     counts: dict[str, int] = {}
+    roof_counts: dict[str, int] = {}
     for o in buildings:
         me = o.data
         mw = o.matrix_world
@@ -309,6 +353,11 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
         T = TYPES[kind]
         crc = zlib.crc32(o.name.encode())
         g_mat, u_mat, gb_mat, ub_mat = facades[(kind, crc % len(T["colors"]))]
+        rnz = [abs((mw.to_3x3() @ p.normal).normalized().z) for p in me.polygons
+               if (mw.to_3x3() @ p.normal).normalized().z > 0.3]
+        rtype, rci = pick_roof(kind, bool(rnz) and float(np.mean(np.array(rnz) > 0.97)) > 0.8, crc)
+        roof = roofs[rtype][rci]
+        roof_counts[rtype] = roof_counts.get(rtype, 0) + 1
         W = T["bays"] * T["bay"]
         storey = T["storey"]
         Hu = storey * (2 if kind == "kirik" else UPPER_STOREYS)
@@ -346,11 +395,15 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
             mi = f.material_index
             kind_f = names[mi] if mi < len(names) else WALL_MAT
             pts = [mw @ lp.vert.co for lp in f.loops]
-            if kind_f.startswith(ROOF_MAT) and roof:
+            nw = (m3 @ f.normal).normalized()
+            # katus: LOD2_Katus või iga ülespoole vaatav kaldpind (ka märgistamata)
+            if kind_f.startswith(ROOF_MAT) or nw.z > 0.3:
                 f.material_index = 2
+                r_dir = Vector((-nw.y, nw.x, 0.0))  # piki räästast
+                r_dir = r_dir.normalized() if r_dir.length > 1e-3 else Vector((1, 0, 0))
+                up = nw.cross(r_dir).normalized()  # mööda kallet üles
                 for lp, w in zip(f.loops, pts):
-                    u, v = np.array([w.x, w.y, 1.0]) @ om[1]
-                    lp[uvl].uv = (u, v)
+                    lp[uvl].uv = (w.dot(r_dir) / ROOF_TILE_M, w.dot(up) / ROOF_TILE_M)
                 continue
             zc = sum(p.z for p in pts) / len(pts)
             upper = split and zc > cut
@@ -371,10 +424,11 @@ def dress_buildings(tex_dir: Path, res: int) -> dict:
         bm.to_mesh(me)
         bm.free()
         me.materials.clear()  # nullib material_index'id, seepärast taastatakse need allpool
-        for m in (g_mat, u_mat, roof or u_mat, gb_mat, ub_mat):
+        for m in (g_mat, u_mat, roof, gb_mat, ub_mat):
             me.materials.append(m)
         me.polygons.foreach_set("material_index", new_idx)
         me.update()
+    counts["_katused"] = roof_counts
     return counts
 
 
@@ -543,8 +597,9 @@ def main(argv: list[str]) -> None:
     a = ap.parse_args(argv)
 
     counts = dress_buildings(a.textures, a.tex_res)
+    rc = counts.pop("_katused", {})
     log(f"hooned: {sum(counts.values())} (" + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
-        + "; katused ortofotolt, esimene korrus eraldi)")
+        + "; katused: " + ", ".join(f"{k} {v}" for k, v in sorted(rc.items())) + "; esimene korrus eraldi)")
     trees_csv = a.out / "trees_local.csv"
     if trees_csv.exists():
         log(f"puud: {build_trees(trees_csv, a.textures)}")
