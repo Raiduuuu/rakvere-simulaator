@@ -100,3 +100,16 @@ if [[ $STEPS == *render* ]]; then
   fi
 fi
 rm -f "$RK_OUT"/*.blend1
+# valmis AC pakk: rakvere_ac.zip, mille sees kaust rakvere/ (lahti pakkida content/tracks/ alla)
+if [ -d "$RK_OUT/ac" ]; then
+  python3 - "$RK_OUT/ac" "$RK_OUT/rakvere_ac.zip" <<'PYZIP'
+import sys, zipfile
+from pathlib import Path
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    for f in sorted(src.rglob("*")):
+        if f.is_file():
+            z.write(f, Path("rakvere") / f.relative_to(src))
+print(f"AC pakk {dst.name}: {dst.stat().st_size / 1e6:.0f} MB")
+PYZIP
+fi

@@ -209,6 +209,8 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `export_ac
   `--steps build,track,bake,city,street,export,render`,
   `--export Rada,MaRu,Puud,Seinad,Margid,Inventar,Fassaadid,Hero,AC`.
 * Eksport tükeldab liiga suured meshid (DTM) 100 m ruutudeks (`--tile`) ja paneb `ac/data/surfaces.ini` kõrvale.
+* Valmis AC pakk on `output/<nimi>/rakvere_ac.zip` (sees kaust `rakvere/`): paki lahti
+  `assettocorsa/content/tracks/` alla ja tee FBX-idest ksEditoriga KN5.
 * `ac/kontroll.txt` märgib AC probleemid: mesh > 65 535 tipu, valesti nimetatud sõidetavad pinnad, puuduv materjal.
 
 **Käsitsi joondatud stseen.** Kui hero-objekt vajab peenjoondust, tee see oma Blenderis,
