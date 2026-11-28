@@ -39,7 +39,7 @@ def test_cross_profile_shape():
     p = ribbon.RibbonParams()
     o, dz, part = ribbon.cross_profile(6.0, p, 7)
     assert len(o) == len(part) + 1
-    assert np.isclose(o.min(), -(3 + 0.3 + 2.0)) and np.isclose(o.max(), 3 + 0.3 + 2.0)
+    assert np.isclose(o.min(), -(3 + 0.15 + 0.3 + 2.0)) and np.isclose(o.max(), 3 + 0.15 + 0.3 + 2.0)
     road = [i for i, q in enumerate(part) if q == "road"]
     # tee keskel kõrgeim (kahepoolne kalle)
     mid = np.argmin(np.abs(o))
@@ -49,7 +49,7 @@ def test_cross_profile_shape():
     assert np.isclose(dz[edge - 1] - dz[edge], 0.12)
 
 
-def test_ribbon_obj_faces_point_up_and_kerb_faces_inward(tmp_path):
+def test_ribbon_obj_faces_point_up_and_kerb_ramps_inward(tmp_path):
     x, y, k, s = _straight()
     p = ribbon.RibbonParams()
     cl = ribbon.build_centerline(x, y, k, [_L("A", "ASPHALT", 6.0)], s, p, closed=False)
@@ -59,13 +59,12 @@ def test_ribbon_obj_faces_point_up_and_kerb_faces_inward(tmp_path):
     assert any(n.startswith("1SIDEWALK_") for n in res.objects)
     V, F = _read_obj(tmp_path / "r.obj")
     nrm = _face_normals(V, F)
-    horiz = np.abs(nrm[:, 2]) > 0.5
-    assert np.all(nrm[horiz, 2] > 0), "horisontaalsed tahud peavad näitama üles"
-    # vertikaalsed äärekivi esiküljed näitavad tee keskjoone poole (y=0)
-    vert = ~horiz
+    assert np.all(nrm[:, 2] > 0.5), "kõik tahud üles, püstiseid astmeid pole (AC-s jääb auto kinni)"
+    # äärekivi kaldpind (~40°) näitab tee keskjoone poole (y=0)
+    ramp = nrm[:, 2] < 0.95
     centers = np.array([V[f].mean(axis=0) for f in F])
-    assert vert.sum() > 0
-    assert np.all(np.sign(nrm[vert, 1]) == -np.sign(centers[vert, 1]))
+    assert ramp.sum() > 0
+    assert np.all(np.sign(nrm[ramp, 1]) == -np.sign(centers[ramp, 1]))
 
 
 def test_surface_change_splits_objects(tmp_path):

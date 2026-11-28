@@ -29,6 +29,8 @@ import numpy as np
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import savgol_filter
 
+from .geom2d import untangle
+
 SURFACE_MATERIALS = {
     "ASPHALT": ("ROAD", "asfalt"),
     "SETT": ("SETT", "graniitsillutis"),
@@ -48,6 +50,9 @@ class RibbonParams:
     crossfall: float = 0.025
     kerb_height_m: float = 0.12
     kerb_width_m: float = 0.3
+    # äärekivi esikülg kaldpinnana (mitte vertikaalne): AC füüsikas jääb auto 12 cm
+    # püstise astme taha kinni; 15 cm laiune kald (~40°) on üle sõidetav mõlemas suunas
+    kerb_face_run_m: float = 0.15
     sidewalk_width_m: float = 2.0
     sidewalk_crossfall: float = 0.02
     chunk_length_m: float = 100.0
@@ -189,17 +194,17 @@ def cross_profile(width: float, p: RibbonParams, n_road: int):
     """
     hw = width / 2.0
     ze = -p.crossfall * hw
-    kh, kw, sw = p.kerb_height_m, p.kerb_width_m, p.sidewalk_width_m
+    kh, kw, sw, kf = p.kerb_height_m, p.kerb_width_m, p.sidewalk_width_m, p.kerb_face_run_m
     road_o = np.linspace(-hw, hw, n_road)
     road_dz = -p.crossfall * np.abs(road_o)
 
-    o = [-(hw + kw + sw), -(hw + kw), -hw, -hw]
+    o = [-(hw + kf + kw + sw), -(hw + kf + kw), -(hw + kf), -hw]
     dz = [ze + kh + sw * p.sidewalk_crossfall, ze + kh, ze + kh, ze]
     part = ["walk", "kerb", "face"]
     o += list(road_o[1:])
     dz += list(road_dz[1:])
     part += ["road"] * (n_road - 1)
-    o += [hw, hw + kw, hw + kw + sw]
+    o += [hw + kf, hw + kf + kw, hw + kf + kw + sw]
     dz += [ze + kh, ze + kh, ze + kh + sw * p.sidewalk_crossfall]
     part += ["face", "kerb", "walk"]
     return np.array(o), np.array(dz), part
@@ -225,13 +230,25 @@ def build_ribbon(cl: Centerline, p: RibbonParams):
         UV[i, :, 0] = prof / p.uv_tile_m
         UV[i, :, 1] = cl.s[i] / p.uv_tile_m
 
-    # voldid: profiilipunkt liigub järgmises jaamas tagasi sõidusuuna suhtes
+    # voldid: profiilipunkt liigub järgmises jaamas tagasi sõidusuuna suhtes (kitsa kurvi sisekülg).
+    # Iga sellise profiiliveeru silmus lõigatakse ära (geom2d.untangle), muidu jääb kõnnitee
+    # ja äärekivi tee peale risti ning auto jääb nurka kinni.
     nxt = np.arange(1, N + 1) % N if cl.closed else np.minimum(np.arange(1, N + 1), N - 1)
-    d = P[nxt, :, :2] - P[:, :, :2]
-    along = d[..., 0] * tx[:, None] + d[..., 1] * ty[:, None]
-    fold = np.where((along <= 0).any(axis=1))[0]
-    if not cl.closed:
-        fold = fold[fold < N - 1]
+
+    def folds_of(P, eps=0.0):
+        d = P[nxt, :, :2] - P[:, :, :2]
+        along = d[..., 0] * tx[:, None] + d[..., 1] * ty[:, None]
+        bad = along <= -eps  # eps > 0: kokku surutud (nullpikkusega) lõigud ei ole voldid
+        if not cl.closed:
+            bad[-1] = False
+        return bad
+
+    bad = folds_of(P)
+    tang = np.column_stack([tx, ty])
+    window = max(int(round(30.0 / p.station_m)), 4)
+    for j in np.flatnonzero(bad.any(axis=0)):
+        P[:, j, :], _ = untangle(P[:, j, :], tang, cl.closed, window)
+    fold = np.flatnonzero(folds_of(P, 1e-6).any(axis=1))
     return P, UV, parts, fold
 
 

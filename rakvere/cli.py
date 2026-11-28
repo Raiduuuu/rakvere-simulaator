@@ -3,10 +3,11 @@
 Käsud (tavaliselt selles järjekorras):
 
   route     trass OSM-ist, ala piirid, origin.json (lukustatakse)
-  prepare   MaRu lehed raw/ alt -> out/ (DTM, orto, LiDAR, LOD2)
+  prepare   MaRu lehed raw/ alt -> out/ (DTM, orto, LiDAR, LOD2, puud LiDAR-ist)
   ribbon    teelint DTM-i põhjal
   all       kõik ülaltoodu
   osm-fetch värskenda data/osm/route_ways.json Overpassist
+  osm-objects tänavainventar ja ülekäigurajad Overpassist (data/osm/objektid.json -> out/osm_objektid_local.json)
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import lidar, lod2, rasters, ribbon
+from . import lidar, lod2, osm_features, rasters, ribbon, trees
 from .coords import Origin, load_origin, origin_from_points, save_origin_once
 from .route import Route, build_route, fetch_osm_ways, load_osm_ways
 
@@ -107,7 +108,10 @@ def cmd_prepare(prj: Project, dtm_res: float = 1.0, dtm_stride: int = 1, ply_eve
     if dtm:
         rasters.export_dtm_obj(dtm, o, out / "dtm_local.obj", stride=dtm_stride, uv_bounds=uv_bounds, texture_name=tex)
 
-    lidar.process_laz_tiles(prj.tiles("lidar", ("*.laz", "*.las")), o, bb, out, ground_only=True, ply_every=ply_every)
+    laz = prj.tiles("lidar", ("*.laz", "*.las"))
+    lidar.process_laz_tiles(laz, o, bb, out, ground_only=True, ply_every=ply_every)
+    if laz and dtm:
+        trees.export_trees(laz, bb, o, rasters.HeightSampler(dtm), out / "trees_local.csv")
 
     gml = prj.tiles("lod2", ("*.gml", "*.xml"))
     objs = prj.tiles("lod2", ("*.obj",))
@@ -149,6 +153,15 @@ def cmd_ribbon(prj: Project) -> ribbon.RibbonResult:
     return res
 
 
+def cmd_osm_objects(prj: Project, refresh: bool = False) -> None:
+    raw = prj.root / "data" / "osm" / "objektid.json"
+    r = prj.route()
+    if refresh or not raw.exists():
+        osm_features.fetch(prj.bbox(r), raw)
+        print(f"[OSM] Overpass -> {raw.relative_to(prj.root)}")
+    osm_features.export(raw, prj.origin(r), prj.out / "osm_objektid_local.json")
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="rakvere", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=ROOT, help="projekti juurkaust (vaikimisi repo)")
@@ -164,6 +177,8 @@ def main(argv=None) -> None:
     pa = sub.add_parser("all")
     pa.add_argument("--dtm-res", type=float, default=1.0)
     sub.add_parser("osm-fetch")
+    po = sub.add_parser("osm-objects")
+    po.add_argument("--refresh", action="store_true", help="päri Overpassist uuesti")
     a = ap.parse_args(argv)
 
     prj = Project(a.root, a.config)
@@ -177,6 +192,10 @@ def main(argv=None) -> None:
         cmd_route(prj)
         cmd_prepare(prj, a.dtm_res)
         cmd_ribbon(prj)
+        if (prj.root / "data" / "osm" / "objektid.json").exists():
+            cmd_osm_objects(prj)
+    elif a.cmd == "osm-objects":
+        cmd_osm_objects(prj, a.refresh)
     elif a.cmd == "osm-fetch":
         ids = sorted({int(leg["way"]) for leg in prj.config["legs"]})
         fetch_osm_ways(ids, prj.root / prj.config["osm_file"])

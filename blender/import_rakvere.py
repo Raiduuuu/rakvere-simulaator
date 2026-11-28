@@ -3,6 +3,8 @@
 Kasutus:
   * Scripting sakk -> ava see fail -> Run Script, VÕI
   * käsurealt:  blender --python blender/import_rakvere.py -- C:/tee/rakvere-simulaator/out
+  * teisest skriptist: ``import import_rakvere; import_rakvere.main(Path(...))``
+    (nii teeb blender/headless/build_scene.py pilves)
 
 Skript EI lähtesta Blenderit (read_factory_settings lõhuks kasutajaliidese ja
 katkestaks skripti). Selle asemel tühjendab ta ainult enda kollektsioonid
@@ -33,8 +35,6 @@ def _out_dir() -> Path:
             return cand
     raise RuntimeError("Ei leia out/ kausta. Anna tee: blender --python import_rakvere.py -- <out kaust>")
 
-
-OUT_DIR = _out_dir()
 
 LAYERS = {
     "MaRu": [
@@ -73,7 +73,8 @@ def import_into(col: bpy.types.Collection, path: Path, kind: str) -> int:
     return len(new)
 
 
-def main():
+def main(out_dir: Path | None = None) -> None:
+    OUT_DIR = Path(out_dir) if out_dir else _out_dir()
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
     scene.unit_settings.scale_length = 1.0
@@ -104,4 +105,5 @@ def main():
     print(f"[Rakvere] Valmis. Allikas: {OUT_DIR}")
 
 
-main()
+if __name__ == "__main__":
+    main()

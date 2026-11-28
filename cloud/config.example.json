@@ -1,0 +1,14 @@
+{
+  "_juhend": "Kopeeri see fail nimega config.local.json (git ignoreerib seda) ja pane 'project' paika. Selgitused: docs/pilv_gpu.md",
+  "project": "SINU-PROJEKTI-ID",
+  "region": "europe-west4",
+  "zones": ["europe-west4-a", "europe-west4-b", "europe-west4-c"],
+  "gpu": "l4",
+  "bucket": "",
+  "disk_gb": 150,
+  "max_run_hours": 6,
+  "idle_minutes": 20,
+  "image": "",
+  "blender_series": "4.5",
+  "service_account": "rakvere-gpu"
+}
