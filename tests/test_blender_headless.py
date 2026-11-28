@@ -224,12 +224,14 @@ def test_city_dress_trees_walls_ui(tmp_path):
     good = []
     for o in bpy.data.collections["Seinad"].objects:
         for p in o.data.polygons:
+            if p.area < 1e-6:  # sisekurvi silmuse asemel kokku surutud tahk
+                continue
             c = np.array((o.matrix_world @ p.center)[:2])
             q = cl[np.argmin(np.linalg.norm(cl - c, axis=1))]
             n = np.array((o.matrix_world.to_3x3() @ p.normal)[:2])
             good.append(np.dot(n, q - c) > 0)
     print("seina tahke tee poole:", sum(good), "/", len(good))
-    assert np.mean(good) > 0.85  # teravate 90° nurkade sisekülg võib voltida
+    assert np.mean(good) > 0.97  # sisekurvi silmused lõigatakse ära (geom2d.untangle)
     for name in ("AC_START_0", "AC_START_3", "AC_PIT_3", "AC_HOTLAP_START_0"):
         assert name in bpy.data.objects
     ui = (res / "ac" / "ui" / "ui_track.json").read_text(encoding="utf-8")

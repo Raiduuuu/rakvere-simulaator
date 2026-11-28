@@ -31,6 +31,9 @@ from mathutils.bvhtree import BVHTree  # noqa: E402
 
 from _common import get_collection, log, mesh_objects, save, script_args  # noqa: E402
 
+sys.path.insert(0, str(HERE.parent.parent))  # repo juur: rakvere.geom2d (ainult numpy)
+from rakvere.geom2d import untangle  # noqa: E402
+
 TILE_M = 4.0  # ribbon.RibbonParams.uv_tile_m
 
 
@@ -301,19 +304,26 @@ def build_walls(cl, behind_m: float = 2.7, height: float = 3.0, chunk: int = 100
             break
         except (AttributeError, TypeError):
             continue
-    pts = []
+    pts, tang = [], []
     for i in range(len(cl)):
         p, d, w = frame_at(cl, cl[i][0])
         pts.append((p, d.cross(Vector((0, 0, 1))).normalized(), w))
-    pts.append(pts[0])  # suletud ring
+        tang.append((d.x, d.y))
+    tang = np.array(tang)
+    ds = cl[1][0] - cl[0][0]
     n = 0
     for side_name, sign in (("P", 1.0), ("V", -1.0)):
-        for k, a in enumerate(range(0, len(pts) - 1, chunk)):
-            seg = pts[a:min(a + chunk + 1, len(pts))]
+        line = np.array([tuple(p + side * sign * (w / 2 + behind_m)) for p, side, w in pts])
+        # kitsa kurvi siseküljel keerduks sein silmusena üle tee -> lõika silmus ära
+        line, nfix = untangle(line, tang, closed=True, window=max(int(round(30.0 / ds)), 4))
+        if nfix:
+            log(f"põrkesein {side_name}: {nfix} sisekurvi silmust eemaldatud")
+        line = np.vstack([line, line[:1]])  # suletud ring
+        for k, a in enumerate(range(0, len(line) - 1, chunk)):
+            seg = line[a:min(a + chunk + 1, len(line))]
             verts, faces = [], []
-            for j, (p, side, w) in enumerate(seg):
-                q = p + side * sign * (w / 2 + behind_m)
-                verts += [(q.x, q.y, q.z - 1.0), (q.x, q.y, q.z + height)]
+            for j, (qx, qy, qz) in enumerate(seg):
+                verts += [(qx, qy, qz - 1.0), (qx, qy, qz + height)]
                 if j:
                     b = 2 * j
                     # normaal tee poole: AC sein põrgatab ainult esikülje poolt, tagant sõidab läbi
