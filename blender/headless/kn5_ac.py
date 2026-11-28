@@ -7,7 +7,9 @@ KN5 kirjutaja on moppius/blender-assetto-corsa-tools (GPL-3, Thomas Hagnhofer'i 
 seda ei hoita repos, pilvemasin kloonib selle kindla commit'iga (cloud/vm/jobs/blender.sh).
 
 * Moodulid (vaikimisi, vt MODULES): tee + füüsika + AC ankrud ühes väikeses failis, linn ja
-  inventar eraldi. models.ini seob need üheks rajaks; <rada>.kn5 faili kõrval olla ei tohi.
+  inventar eraldi. models.ini seob need üheks rajaks. Tee-moodul kannab raja kausta nime
+  (<rada>.kn5): acs.exe kontrollib selle faili olemasolu ("TRACK NOT FOUND"), models.ini
+  olemasolul laeb ta mudelid siiski models.ini järgi.
 * Materjalid: pildisõlm, mis läheb Normal Map sõlme (või Non-Color) -> txNormal ja shader
   ksPerPixelNM; muu pilt -> txDiffuse ja ksPerPixel. Tekstuurita materjalile tehakse 4x4 PNG
   põhivärvist. ksSpecular/ksSpecularEXP karedusest, ksEmissive heleduse järgi (laternad, foorid).
@@ -32,7 +34,7 @@ import numpy as np  # noqa: E402
 from _common import log, script_args  # noqa: E402
 from export_ac import gather  # noqa: E402
 
-MODULES = "rakvere_tee=Rada,Seinad,Margid,AC;rakvere_linn=MaRu,Fassaadid,Hero;rakvere_inventar=Puud,Inventar"
+MODULES = "{rada}=Rada,Seinad,Margid,AC;rakvere_linn=MaRu,Fassaadid,Hero;rakvere_inventar=Puud,Inventar"
 ADDON_COMMIT = "5f0c163cd75f071b21b7f8f98651d50870cf8e85"
 
 
@@ -255,7 +257,7 @@ def main(argv: list[str]) -> None:
     modules = []
     for part in [p.strip() for p in a.modules.split(";") if p.strip()]:
         fname, cols = part.split("=")
-        modules.append((fname.strip(), [c.strip() for c in cols.split(",") if c.strip()]))
+        modules.append((fname.strip().replace("{rada}", a.out.name), [c.strip() for c in cols.split(",") if c.strip()]))
 
     report, temp, written = [], [], []
     shaders: dict[str, str] = {}
@@ -296,9 +298,8 @@ def main(argv: list[str]) -> None:
     for k, name in enumerate(written):
         ini += [f"[MODEL_{k}]", f"FILE={name}", "POSITION=0,0,0", "ROTATION=0,0,0", ""]
     (a.out / "models.ini").write_text("\n".join(ini), encoding="utf-8")
-    stray = a.out / f"{a.out.name}.kn5"
-    if stray.exists():
-        stray.unlink()
+    if f"{a.out.name}.kn5" not in written:
+        log(f"HOIATUS: {a.out.name}.kn5 puudub, AC ütleb TRACK NOT FOUND")
 
     if a.src and a.src.exists():
         for sub in ("ui", "data"):

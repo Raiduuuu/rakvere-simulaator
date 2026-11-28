@@ -212,7 +212,7 @@ Masinas: `build_scene.py` → `track_ac.py` → `bake_facades.py` → `dress_cit
 * **kn5** (`kn5_ac.py`): KN5 otse Blenderist, ksEditorit pole vaja. Kirjutajaks on
   [moppius/blender-assetto-corsa-tools](https://github.com/moppius/blender-assetto-corsa-tools)
   (GPL-3, masin kloonib selle kindla commit'iga, repos seda pole). Rada on mooduliteks
-  `models.ini` kaudu: `rakvere_tee.kn5` (Rada, Seinad, Margid, AC ankrud), `rakvere_linn.kn5`
+  `models.ini` kaudu: `rakvere.kn5` (Rada, Seinad, Margid, AC ankrud; nimi peab võrduma raja kausta nimega, muidu AC ütleb "TRACK NOT FOUND"), `rakvere_linn.kn5`
   (MaRu, Fassaadid, Hero) ja `rakvere_inventar.kn5` (Puud, Inventar). Shader: normal map'iga
   materjal `ksPerPixelNM`, muu `ksPerPixel`; tekstuurita materjal saab 4x4 PNG põhivärvist.
   `1WALL_*` on nähtamatud. Tulemus on `rada/rakvere/`, aruanne `rada/kn5_kontroll.txt`.

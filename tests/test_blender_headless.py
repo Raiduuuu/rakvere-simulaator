@@ -377,12 +377,12 @@ def test_kn5_modules(tmp_path):
     kn5_ac.main(["--addon", addon, "--out", str(track), "--src", str(res / "ac")])
     assert len(bpy.data.objects) == n_obj  # ajutised tükid kustutatud
     ini = (track / "models.ini").read_text()
-    assert ini.count("[MODEL_") == 3 and "FILE=rakvere_tee.kn5" in ini
-    assert not (track / "rakvere.kn5").exists()
+    assert ini.count("[MODEL_") == 3 and "FILE=rakvere.kn5" in ini
+    assert ini.index("FILE=rakvere.kn5") < ini.index("FILE=rakvere_linn.kn5")
     for f in ("data/surfaces.ini", "ui/ui_track.json", "map.png", "data/map.ini"):
         assert (track / f).exists(), f
 
-    tex, mats, nodes = _read_kn5(track / "rakvere_tee.kn5")
+    tex, mats, nodes = _read_kn5(track / "rakvere.kn5")
     by = {m["name"]: m for m in mats}
     assert by["asfalt"]["shader"] == "ksPerPixelNM"
     assert set(by["asfalt"]["tex"]) == {"txDiffuse", "txNormal"}
